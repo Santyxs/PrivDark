@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "astro build",
-    "worker:deploy": "wrangler deploy"
+    "build": "npm run typecheck && astro build",
+    "worker:deploy": "wrangler deploy",
+    "typecheck": "tsc --strict --noEmit --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM,DOM.Iterable --types astro/client --skipLibCheck src/app.ts src/worker.ts"
   },
   "dependencies": {
     "astro": "~7.4.13",
