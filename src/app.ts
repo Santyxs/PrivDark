@@ -81,11 +81,9 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
       const resultFrame = q<HTMLElement>(".result-frame");
       const downloadLink = q<HTMLAnchorElement>("[data-download]");
 
-      // Inicializar vLite.js y cargar el plugin de barra de volumen.
       Vlitejs.registerPlugin('volume-bar', VlitejsVolumeBar);
       const player = new Vlitejs(resultVideo, {
         options: {
-          autoHide: true,
           autoHideDelay: 3000,
           controls: true,
           fullscreen: true,
@@ -128,7 +126,6 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
         emptyResult.classList.toggle("hide", state !== "empty");
         loadingResult.classList.toggle("hide", state !== "loading");
         
-        // vLite envuelve el vídeo en su contenedor de controles.
         const vliteContainer = resultFrame.querySelector('.v-vlite');
         vliteContainer?.classList.toggle("hide", !hasVideo);
         
@@ -170,7 +167,7 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
         if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
           clearSelectedImage();
           setStatus(
-            file.size ? "La imagen supera 8 MB. Elige una más ligera." : "El archivo está vacío. Elige otra imagen.",
+            file.size ? "La imagen supera los 8 MB. Elige una más ligera." : "El archivo está vacío. Elige otra imagen.",
             "error",
           );
           return;
@@ -240,7 +237,6 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
               }
             }
           } catch {
-            // Gradio can return plain text instead of JSON.
           }
           throw new Error(message || "Error del modelo en Hugging Face. Revisa el prompt o inténtalo más tarde.");
         }
@@ -302,7 +298,6 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
               }
             }
           } catch {
-            // Keep the original response text for non-JSON errors.
           }
           return body;
         }
@@ -480,7 +475,6 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
           const url = await readSseStream(response.body);
           
-          // vLite carga la nueva fuente.
           player.player.setSource(url);
           
           setResultState("ready");
