@@ -1142,7 +1142,6 @@ textarea:focus-visible,
   --vlite-controlsOpacity: 0.95;
   --vlite-controlBarBackground: linear-gradient(to top, rgb(0 0 0 / 82%), transparent);
   --vlite-controlBarHeight: 50px;
-  accent-color: var(--brand);
 
   position: relative;
   width: 100%;
@@ -1202,42 +1201,6 @@ textarea:focus-visible,
   z-index: 2;
 }
 
-
-/* Fuerza morado en barras de progreso y volumen (evita el naranja por defecto) */
-.v-vlite .v-progressBar,
-.v-vlite .v-volumeBar {
-  accent-color: var(--brand);
-  color: var(--brand);
-}
-
-.v-vlite .v-progressBar::-webkit-slider-runnable-track,
-.v-vlite .v-volumeBar::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to right,
-    var(--brand) var(--vlite-progressValue, var(--value, 0%)),
-    var(--vlite-progressBarBackground, rgb(0 0 0 / 25%)) var(--vlite-progressValue, var(--value, 0%))
-  );
-}
-
-.v-vlite .v-progressBar::-webkit-slider-thumb,
-.v-vlite .v-volumeBar::-webkit-slider-thumb {
-  background: var(--brand) !important;
-}
-
-.v-vlite .v-progressBar::-moz-range-thumb,
-.v-vlite .v-volumeBar::-moz-range-thumb {
-  background: var(--brand) !important;
-  border: none;
-}
-
-.v-vlite .v-progressBarStyle,
-.v-vlite .v-volumeBar.v-progressBarStyle {
-  background: linear-gradient(
-    to right,
-    var(--brand) var(--vlite-progressValue, 0%),
-    rgb(255 255 255 / 25%) var(--vlite-progressValue, 0%)
-  ) !important;
-}
 
 @media (max-width: 500px) {
   .v-vlite,
