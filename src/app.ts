@@ -53,7 +53,7 @@ const modelNames: Record<string, string> = {
 };
 
 function syncModelPicker(): void {
-  const audio = modelInput.value === "ltx23";
+  const audio = modelInput.value === "ltx23" || modelInput.value === "minimaxh3";
   const isTest = modelInput.value === "test";
 
   modelCurrent.textContent = modelNames[modelInput.value] ?? modelInput.value;
