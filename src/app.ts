@@ -571,6 +571,72 @@ durationInput.addEventListener("input", () => {
   outputMeta.textContent = `MP4 · ${duration} s`;
 });
 
+
+/** Crea un vídeo corto estático a partir de la imagen (modelo Test). */
+async function createStaticVideoFromImage(file: File, durationSec: number): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No se pudo preparar el lienzo para el vídeo de prueba.");
+
+  const fps = 15;
+  const stream = canvas.captureStream(fps);
+  const mimeCandidates = [
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+    "video/mp4",
+  ];
+  const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  if (!mimeType) {
+    bitmap.close();
+    throw new Error("Este navegador no permite grabar un vídeo de prueba desde la imagen.");
+  }
+
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+
+  const stopPromise = new Promise<void>((resolve, reject) => {
+    recorder.onstop = () => resolve();
+    recorder.onerror = () => reject(new Error("Error al grabar el vídeo de prueba."));
+  });
+
+  const draw = () => {
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  };
+  draw();
+
+  recorder.start(100);
+  const started = performance.now();
+  await new Promise<void>((resolve) => {
+    const tick = () => {
+      draw();
+      if (performance.now() - started >= durationSec * 1000) {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
+  if (recorder.state !== "inactive") recorder.stop();
+  await stopPromise;
+  bitmap.close();
+  stream.getTracks().forEach((track) => track.stop());
+
+  if (!chunks.length) throw new Error("No se generó ningún fotograma en el vídeo de prueba.");
+
+  const extension = mimeType.includes("mp4") ? "mp4" : "webm";
+  const blob = new Blob(chunks, { type: mimeType.split(";")[0] });
+  return URL.createObjectURL(blob);
+}
+
 generateButton.addEventListener("click", async () => {
   const prompt = promptInput.value.trim();
 
@@ -586,7 +652,11 @@ generateButton.addEventListener("click", async () => {
 
   player.player.pause();
   setResultState("loading");
-  setStatus("Enviando imagen y parámetros al Worker...");
+  setStatus(
+    modelInput.value === "test"
+      ? "Preparando vídeo de prueba con tu imagen..."
+      : "Enviando imagen y parámetros al Worker...",
+  );
 
   let messageIndex = 0;
 
@@ -598,36 +668,45 @@ generateButton.addEventListener("click", async () => {
   }, 9_000);
 
   try {
-    const form = new FormData();
+    let url: string;
 
-    form.append("image", selectedFile, selectedFile.name);
+    if (modelInput.value === "test") {
+      setStatus("Creando vídeo de prueba con tu imagen...");
+      loadingMessage.textContent = "Montando fotogramas de prueba...";
+      const duration = Math.max(1, Number(durationInput.value) || 3);
+      url = await createStaticVideoFromImage(selectedFile, duration);
+      setStatus("Vídeo de prueba listo (imagen estática). Comprueba el reproductor.", "success");
+    } else {
+      const form = new FormData();
 
-    form.append("params", JSON.stringify({
-      prompt,
-      model: modelInput.value,
-      steps: Number(stepsInput.value),
-      duration: Number(durationInput.value),
-    }));
+      form.append("image", selectedFile, selectedFile.name);
 
-    const response = await fetch(generateUrl, {
-      method: "POST",
-      body: form,
-      cache: "no-store",
-      credentials: "omit",
-    });
+      form.append("params", JSON.stringify({
+        prompt,
+        model: modelInput.value,
+        steps: Number(stepsInput.value),
+        duration: Number(durationInput.value),
+      }));
 
-    if (!response.ok || !response.body) {
-      throw new Error(await getResponseError(response));
+      const response = await fetch(generateUrl, {
+        method: "POST",
+        body: form,
+        cache: "no-store",
+        credentials: "omit",
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(await getResponseError(response));
+      }
+
+      url = await readSseStream(response.body);
+      setStatus("Vídeo generado. Ya puedes reproducirlo o descargarlo.", "success");
     }
-
-    const url = await readSseStream(response.body);
 
     player.player.setSource(url);
 
     setDownloadUrl(url);
     setResultState("ready");
-
-    setStatus("Vídeo generado. Ya puedes reproducirlo o descargarlo.", "success");
 
     addHistoryItem(url);
   } catch (error: unknown) {
