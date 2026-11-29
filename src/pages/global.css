@@ -1153,6 +1153,7 @@ textarea:focus-visible,
   background: rgb(168 91 230 / 12%);
 }
 
+
 /* vLite.js */
 .v-vlite {
   --vlite-colorPrimary: var(--brand);
@@ -1160,9 +1161,10 @@ textarea:focus-visible,
   --vlite-controlsOpacity: 0.95;
   --vlite-controlBarBackground: linear-gradient(to top, rgb(0 0 0 / 82%), transparent);
   --vlite-controlBarHeight: 50px;
+
   width: 100%;
   max-width: 100%;
-  max-height: min(80vh, 760px);
+  height: auto;
   margin-inline: auto;
   border-radius: 0.95rem;
   background: #050407;
@@ -1187,7 +1189,7 @@ textarea:focus-visible,
   width: 100%;
   height: auto;
   max-width: 100%;
-  max-height: min(80vh, 760px);
+  max-height: min(80dvh, 760px);
   margin-inline: auto;
   object-fit: contain;
   background: #050407;
