@@ -57,6 +57,11 @@ const baseUrl = import.meta.env.BASE_URL;
             <select id="model-select" data-model class="model-select sr-only" aria-hidden="true" tabindex="-1">
               <option value="wan22">Wan 2.2</option>
               <option value="ltx23">LTX-2.3</option>
+              <option value="ltx25">LTX-2.5</option>
+              <option value="wan22i2v">Wan 2.2 I2V</option>
+              <option value="svd">SVD</option>
+              <option value="i2vgen">I2VGen-XL</option>
+              <option value="kandinsky">Kandinsky Video</option>
               <option value="cogvideox">CogVideoX-5B</option>
               <option value="hunyuan15">HunyuanVideo 1.5</option>
               <option value="minimaxh3">MiniMax H3</option>
@@ -68,8 +73,13 @@ const baseUrl = import.meta.env.BASE_URL;
                 <span data-model-current>Wan 2.2</span><span class="model-badge" data-model-badge>SIN AUDIO</span><span class="model-chevron" aria-hidden="true">⌄</span>
               </button>
               <div class="model-picker-menu" data-model-menu role="listbox" aria-label="Seleccionar modelo" hidden>
-                <button type="button" class="model-option selected" data-model-option="wan22" role="option" aria-selected="true"><span>Wan 2.2</span><span class="model-badge">SIN AUDIO</span></button>
+                                <button type="button" class="model-option selected" data-model-option="wan22" role="option" aria-selected="true"><span>Wan 2.2</span><span class="model-badge">SIN AUDIO</span></button>
                 <button type="button" class="model-option" data-model-option="ltx23" role="option" aria-selected="false"><span>LTX-2.3</span><span class="model-badge audio">CON AUDIO</span></button>
+                <button type="button" class="model-option" data-model-option="ltx25" role="option" aria-selected="false"><span>LTX-2.5</span><span class="model-badge audio">CON AUDIO</span></button>
+                <button type="button" class="model-option" data-model-option="wan22i2v" role="option" aria-selected="false"><span>Wan 2.2 I2V</span><span class="model-badge">SIN AUDIO</span></button>
+                <button type="button" class="model-option" data-model-option="svd" role="option" aria-selected="false"><span>SVD</span><span class="model-badge">SIN AUDIO</span></button>
+                <button type="button" class="model-option" data-model-option="i2vgen" role="option" aria-selected="false"><span>I2VGen-XL</span><span class="model-badge">SIN AUDIO</span></button>
+                <button type="button" class="model-option" data-model-option="kandinsky" role="option" aria-selected="false"><span>Kandinsky Video</span><span class="model-badge">SIN AUDIO</span></button>
                 <button type="button" class="model-option" data-model-option="cogvideox" role="option" aria-selected="false"><span>CogVideoX-5B</span><span class="model-badge">SIN AUDIO</span></button>
                 <button type="button" class="model-option" data-model-option="hunyuan15" role="option" aria-selected="false"><span>HunyuanVideo 1.5</span><span class="model-badge">SIN AUDIO</span></button>
                 <button type="button" class="model-option" data-model-option="minimaxh3" role="option" aria-selected="false"><span>MiniMax H3</span><span class="model-badge audio">CON AUDIO</span></button>

@@ -45,6 +45,11 @@ const modelOptions = Array.from(document.querySelectorAll<HTMLButtonElement>("[d
 const modelNames: Record<string, string> = {
   wan22: "Wan 2.2",
   ltx23: "LTX-2.3",
+  ltx25: "LTX-2.5",
+  wan22i2v: "Wan 2.2 I2V",
+  svd: "SVD",
+  i2vgen: "I2VGen-XL",
+  kandinsky: "Kandinsky Video",
   cogvideox: "CogVideoX-5B",
   hunyuan15: "HunyuanVideo 1.5",
   minimaxh3: "MiniMax H3",
@@ -53,7 +58,7 @@ const modelNames: Record<string, string> = {
 };
 
 function syncModelPicker(): void {
-  const audio = modelInput.value === "ltx23" || modelInput.value === "minimaxh3";
+  const audio = modelInput.value === "ltx23" || modelInput.value === "ltx25" || modelInput.value === "minimaxh3";
   const isTest = modelInput.value === "test";
 
   modelCurrent.textContent = modelNames[modelInput.value] ?? modelInput.value;

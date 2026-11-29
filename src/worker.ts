@@ -179,6 +179,11 @@ async function handleGenerate(request: Request, env: Env): Promise<Response> {
 
 const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: string }> = {
   ltx23: { label: "LTX-2.3", space: "Lightricks/LTX-2-3" },
+  ltx25: { label: "LTX-2.5", space: "Lightricks/LTX-2.5" },
+  wan22i2v: { label: "Wan 2.2 I2V", space: "JCisHERE/wan2-2-i2v-v3" },
+  svd: { label: "SVD", space: "mediasynthesismuseum/stable-video-diffusion" },
+  i2vgen: { label: "I2VGen-XL", space: "modelscope/I2VGen-XL" },
+  kandinsky: { label: "Kandinsky Video", space: "ai-forever/kandinsky-4-t2v-flash" },
   cogvideox: { label: "CogVideoX-5B", space: "zai-org/CogVideoX-5B-Space" },
   hunyuan15: { label: "HunyuanVideo 1.5", space: "multimodalart/Hunyuan-Video-1-5" },
   minimaxh3: { label: "MiniMax H3", space: "multimodalart/minimax-h3" },
