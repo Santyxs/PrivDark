@@ -729,7 +729,7 @@ textarea:focus-visible,
   align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 0;
+  padding: 0.35rem;
   background: #050407;
   overflow: hidden;
 }
@@ -1135,7 +1135,7 @@ textarea:focus-visible,
   background: rgb(168 91 230 / 12%);
 }
 
-/* vLite.js */
+/* vLite.js — allow native aspect ratio (vertical + landscape) */
 .v-vlite {
   --vlite-colorPrimary: var(--brand);
   --vlite-controlsColor: #fff;
@@ -1143,41 +1143,54 @@ textarea:focus-visible,
   --vlite-controlBarBackground: linear-gradient(to top, rgb(0 0 0 / 82%), transparent);
   --vlite-controlBarHeight: 50px;
 
-  width: auto;
-  max-width: 100%;
+  position: relative;
+  width: 100%;
+  max-width: min(100%, 420px);
   height: auto;
   max-height: min(80dvh, 760px);
   margin-inline: auto;
   border-radius: 0.95rem;
   background: #050407;
+  overflow: hidden;
 }
 
+/* Override vlite default aspect-ratio: 16/9 */
 .v-vlite.v-video {
-  width: auto;
-  max-width: 100%;
-  height: auto;
+  aspect-ratio: auto !important;
+  width: 100% !important;
+  max-width: min(100%, 420px);
+  height: auto !important;
   max-height: min(80dvh, 760px);
-  aspect-ratio: auto;
 }
 
 .v-vlite .v-container {
-  width: auto;
-  max-width: 100%;
+  position: relative;
+  width: 100%;
   height: auto;
-  max-height: min(80dvh, 760px);
   min-height: 0;
   background: #050407;
 }
 
-.v-vlite video.v-media {
+/* Video must keep its intrinsic ratio and never crop */
+.v-vlite video.v-media,
+.v-vlite .v-media {
+  position: relative !important;
   display: block;
-  width: auto;
-  height: auto;
+  width: 100% !important;
+  height: auto !important;
   max-width: 100%;
   max-height: min(80dvh, 760px);
-  margin-inline: auto;
-  object-fit: contain;
+  margin: 0 auto;
+  object-fit: contain !important;
   background: #050407;
+}
+
+/* Keep controls over the video without forcing landscape box */
+.v-vlite.v-video .v-controlBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 
 .v-vlite .v-controlBar {
@@ -1220,5 +1233,10 @@ textarea:focus-visible,
 @media (max-width: 500px) {
   .v-vlite .v-volumeBar {
     display: none;
+  }
+
+  .v-vlite,
+  .v-vlite.v-video {
+    max-width: 100%;
   }
 }
