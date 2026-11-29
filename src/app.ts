@@ -48,8 +48,6 @@ const modelNames: Record<string, string> = {
   ltx25: "LTX-2.5",
   wan22i2v: "Wan 2.2 I2V",
   svd: "SVD",
-  i2vgen: "I2VGen-XL",
-  kandinsky: "Kandinsky Video",
   cogvideox: "CogVideoX-5B",
   hunyuan15: "HunyuanVideo 1.5",
   minimaxh3: "MiniMax H3",

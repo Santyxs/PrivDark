@@ -182,8 +182,6 @@ const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: str
   ltx25: { label: "LTX-2.5", space: "Lightricks/LTX-2.5" },
   wan22i2v: { label: "Wan 2.2 I2V", space: "JCisHERE/wan2-2-i2v-v3" },
   svd: { label: "SVD", space: "mediasynthesismuseum/stable-video-diffusion" },
-  i2vgen: { label: "I2VGen-XL", space: "modelscope/I2VGen-XL" },
-  kandinsky: { label: "Kandinsky Video", space: "ai-forever/kandinsky-4-t2v-flash" },
   cogvideox: { label: "CogVideoX-5B", space: "zai-org/CogVideoX-5B-Space" },
   hunyuan15: { label: "HunyuanVideo 1.5", space: "multimodalart/Hunyuan-Video-1-5" },
   minimaxh3: { label: "MiniMax H3", space: "multimodalart/minimax-h3" },
@@ -356,9 +354,26 @@ function chooseVideoEndpoint(info: Record<string, unknown>): GradioEndpoint | nu
     else if (/prompt|text|description|instruction/.test(parameterNames)) textCandidates.push(candidate);
   }
   const preferred = [...imageCandidates, ...textCandidates];
-  return preferred.find((candidate) => /image.?to.?video|i2v|animate|video.?generate/.test(candidate.apiName.toLowerCase()))
-    ?? preferred.find((candidate) => /video|generate|predict|animate|inference/.test(candidate.apiName.toLowerCase()))
-    ?? preferred[0] ?? null;
+  if (!preferred.length) return null;
+
+  const score = (candidate: GradioEndpoint): number => {
+    const name = candidate.apiName.toLowerCase();
+    let points = 0;
+    // Helpers que no generan vídeo
+    if (/set_dims|resize_image|lambda|update_|extract_frame|preview|random_value|get_random/.test(name)) points -= 100;
+    if (/generate_video|image.?to.?video|\bi2v\b/.test(name)) points += 50;
+    if (/(^|\/)run$|video|generate|predict|animate|inference/.test(name)) points += 25;
+    if (candidate.imageIndex >= 0) points += 10;
+    const joined = candidate.parameters.map(parameterName).join(" ").toLowerCase();
+    if (/prompt|description|instruction/.test(joined)) points += 15;
+    if (/duration|seconds|num_frames|steps/.test(joined)) points += 5;
+    // Prefer endpoints with more params (real generators, not tiny helpers)
+    points += Math.min(candidate.parameters.length, 8);
+    return points;
+  };
+
+  preferred.sort((a, b) => score(b) - score(a));
+  return preferred[0] ?? null;
 }
 
 function parameterName(parameter: GradioParameter): string {
@@ -383,7 +398,7 @@ function mapParameterValue(parameter: GradioParameter, prompt: string, steps: nu
   if (/prompt|description|instruction|text/.test(name)) return prompt;
   if (/base.?model/.test(name)) return defaultValue ?? firstChoice(parameter) ?? "Realistic";
   if (/motion/.test(name)) return defaultValue ?? firstChoice(parameter) ?? "";
-  if (/duration|seconds|length|video.?length/.test(name)) return duration;
+  if (/duration|seconds|length|video.?length/.test(name)) return Math.max(duration, 2);
   if (/frames|num_frames|frame_count/.test(name)) return Math.max(9, Math.round(duration * 8) + 1);
   if (/fps|frame.?rate/.test(name)) return 8;
   if (/steps|inference.?steps/.test(name)) return steps;
