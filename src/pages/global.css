@@ -1201,40 +1201,7 @@ textarea:focus-visible,
   z-index: 2;
 }
 
-.v-vlite .v-volumeArea {
-  position: relative;
-}
-
-.v-vlite .v-volumeBar {
-  position: absolute;
-  left: 50%;
-  bottom: 1.65rem;
-  width: 70px !important;
-  height: 4px !important;
-  margin: 0 !important;
-  transform: translateX(-50%) rotate(-90deg);
-  transform-origin: center;
-  opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-}
-
-.v-vlite .v-volumeArea:hover .v-volumeBar,
-.v-vlite .v-volumeBar:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.v-vlite .v-volumeBar:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 3px;
-}
-
 @media (max-width: 500px) {
-  .v-vlite .v-volumeBar {
-    display: none;
-  }
-
   .v-vlite,
   .v-vlite.v-video {
     max-width: 100%;
