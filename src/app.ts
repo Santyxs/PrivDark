@@ -8,7 +8,7 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
       const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
       const MAX_PROMPT_LENGTH = 500;
-      const MAX_HISTORY_ITEMS = 6;
+      const MAX_HISTORY_ITEMS = 8;
       const HF_SPACE = new URL("https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space");
       const rawWorkerUrl = (import.meta.env.PUBLIC_WORKER_URL as string | undefined)?.trim();
       if (!rawWorkerUrl) {
@@ -84,7 +84,6 @@ import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
       Vlitejs.registerPlugin('volume-bar', VlitejsVolumeBar);
       const player = new Vlitejs(resultVideo, {
         options: {
-          autoHideDelay: 3000,
           controls: true,
           fullscreen: true,
           playPause: true,
