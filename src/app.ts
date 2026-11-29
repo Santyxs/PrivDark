@@ -3,8 +3,6 @@ import 'vlitejs/vlite.css';
 
 // @ts-ignore -- vLite.js may not expose compatible declarations under TypeScript 7.
 import Vlitejs from 'vlitejs';
-// @ts-ignore -- plugin declarations may be missing; the plugin is runtime-compatible.
-import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
 type Tone = "info" | "error" | "success";
 type ResultState = "empty" | "loading" | "ready";
@@ -107,8 +105,6 @@ const resultVideo = q<HTMLVideoElement>("[data-result-video]");
 const resultFrame = q<HTMLElement>(".result-frame");
 const downloadLink = q<HTMLAnchorElement>("[data-download]");
 
-Vlitejs.registerPlugin("volume-bar", VlitejsVolumeBar);
-
 const player = new Vlitejs(resultVideo, {
   options: {
     controls: true,
@@ -120,7 +116,6 @@ const player = new Vlitejs(resultVideo, {
     autoHide: false,
     playsinline: true,
   },
-  plugins: ["volume-bar"],
 });
 
 const vliteContainer = q<HTMLElement>(".result-frame .v-vlite");
