@@ -1137,7 +1137,7 @@ textarea:focus-visible,
 
 /* vLite.js — allow native aspect ratio (vertical + landscape) */
 .v-vlite {
-  --vlite-colorPrimary: var(--brand);
+  --vlite-colorPrimary: #a56af0;
   --vlite-controlsColor: #fff;
   --vlite-controlsOpacity: 0.95;
   --vlite-controlBarBackground: linear-gradient(to top, rgb(0 0 0 / 82%), transparent);
