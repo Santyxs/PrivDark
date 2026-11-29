@@ -1,6 +1,7 @@
 ---
 import "./global.css";
 import "vlitejs/vlite.css";
+import "vlitejs/plugins/volume-bar.css";
 const baseUrl = import.meta.env.BASE_URL;
 ---
 
@@ -79,7 +80,7 @@ const baseUrl = import.meta.env.BASE_URL;
           </div>
           <div class="section-heading">
             <div class="section-number" aria-hidden="true">01</div>
-            <div><h2>Imagen</h2><p>PNG, JPG o WEBP · máx. 8 MB</p></div>
+            <div><h2>Imagen</h2><p>PNG, JPG o WEBP · máx. 100 MB</p></div>
           </div>
 
           <label class="dropzone" data-dropzone>
@@ -90,7 +91,7 @@ const baseUrl = import.meta.env.BASE_URL;
               </span>
               <span class="title">Arrastra tu imagen aquí</span>
               <span class="browse">o <strong>explora tus archivos</strong></span>
-              <span class="dropzone-formats">PNG <i></i> JPG <i></i> WEBP <i></i> MÁX. 8 MB</span>
+              <span class="dropzone-formats">PNG <i></i> JPG <i></i> WEBP <i></i> MÁX. 100 MB</span>
             </span>
             <img data-dropzone-preview class="preview-img" alt="Vista previa de la imagen seleccionada" />
           </label>

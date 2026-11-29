@@ -15,7 +15,7 @@ export interface Env {
   readonly HF_TOKEN?: string;
 }
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
 const MAX_PROMPT_LENGTH = 500;
 const MAX_UPSTREAM_DETAIL_LENGTH = 700;
 const DEFAULT_DURATION = 5;
@@ -145,7 +145,7 @@ async function handleGenerate(request: Request, env: Env): Promise<Response> {
   const image = form.get("image");
   if (!(image instanceof File)) return jsonResponse({ error: "Falta la imagen. Sube un archivo PNG, JPG o WEBP." }, 400);
   if (!image.size) return jsonResponse({ error: "El archivo de imagen está vacío. Elige otra imagen." }, 400);
-  if (image.size > MAX_IMAGE_BYTES) return jsonResponse({ error: "La imagen pesa más de 8 MB. Elige una más ligera." }, 413);
+  if (image.size > MAX_IMAGE_BYTES) return jsonResponse({ error: "La imagen pesa más de 100 MB. Elige una más ligera." }, 413);
   if (!(await isSupportedImage(image))) return jsonResponse({ error: "Formato de imagen no válido. Solo se admiten PNG, JPG y WEBP." }, 415);
 
   const rawParams = form.get("params");

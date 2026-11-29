@@ -3,11 +3,13 @@ import 'vlitejs/vlite.css';
 
 // @ts-ignore -- vLite.js may not expose compatible declarations under TypeScript 7.
 import Vlitejs from 'vlitejs';
+// @ts-ignore -- plugin declarations may be missing; the plugin is runtime-compatible.
+import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
 type Tone = "info" | "error" | "success";
 type ResultState = "empty" | "loading" | "ready";
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
 const MAX_PROMPT_LENGTH = 500;
 const MAX_HISTORY_ITEMS = 8;
 const HF_SPACE = new URL("https://cbensimon-wan2-2-fp8da-aoti-preview2.hf.space");
@@ -105,6 +107,8 @@ const resultVideo = q<HTMLVideoElement>("[data-result-video]");
 const resultFrame = q<HTMLElement>(".result-frame");
 const downloadLink = q<HTMLAnchorElement>("[data-download]");
 
+Vlitejs.registerPlugin("volume-bar", VlitejsVolumeBar);
+
 const player = new Vlitejs(resultVideo, {
   options: {
     controls: true,
@@ -116,6 +120,7 @@ const player = new Vlitejs(resultVideo, {
     autoHide: false,
     playsinline: true,
   },
+  plugins: ["volume-bar"],
 });
 
 const vliteContainer = q<HTMLElement>(".result-frame .v-vlite");
@@ -201,7 +206,7 @@ function selectImage(file: File): void {
 
     setStatus(
       file.size
-        ? "La imagen supera los 8 MB. Elige una más ligera."
+        ? "La imagen supera los 100 MB. Elige una más ligera."
         : "El archivo está vacío. Elige otra imagen.",
       "error",
     );
