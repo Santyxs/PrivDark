@@ -1153,7 +1153,6 @@ textarea:focus-visible,
   background: rgb(168 91 230 / 12%);
 }
 
-
 /* vLite.js */
 .v-vlite {
   --vlite-colorPrimary: var(--brand);
