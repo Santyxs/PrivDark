@@ -713,8 +713,7 @@ textarea:focus-visible,
   display: none;
 }
 
-/* Plyr Container Hide */
-.plyr.hide {
+.v-vlite.hide {
   display: none !important;
 }
 
@@ -1082,31 +1081,78 @@ textarea:focus-visible,
 .model-badge { flex: none; border: 1px solid rgb(177 145 210 / 28%); border-radius: 999px; padding: .19rem .43rem; color: #b8a5c9; font-size: .58rem; font-weight: 700; letter-spacing: .06em; }
 .model-badge.audio { color: #e5b6ff; border-color: rgb(205 136 255 / 42%); background: rgb(168 91 230 / 12%); }
 
-/* 
-  =========================================
-  PLYR CUSTOM STYLES (VOLUMEN VERTICAL)
-  =========================================
-*/
+/* vLite.js player: responsive layout and PrivDark theme */
+.v-vlite {
+  --vlite-colorPrimary: var(--brand);
+  --vlite-controlsColor: #fff;
+  --vlite-controlsOpacity: 0.95;
+  --vlite-controlBarBackground: linear-gradient(to top, rgb(0 0 0 / 82%), transparent);
+  width: 100%;
+  max-height: min(80vh, 760px);
+  margin-inline: auto;
+  border-radius: 0.95rem;
+  background: #050407;
+}
 
-.plyr__volume {
-  display: flex !important;
-  align-items: center;
-  justify-content: center;
-  width: 24px !important;
-  min-width: 24px !important;
-  height: 80px !important;
+.v-vlite.hide {
+  display: none !important;
+}
+
+.v-vlite.v-video {
+  aspect-ratio: auto;
+}
+
+.v-vlite .v-container {
+  display: grid;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  place-items: center;
+}
+
+.v-vlite .result-video,
+.v-vlite video.v-media {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(80vh, 760px);
+  margin-inline: auto;
+  object-fit: contain;
+  background: #050407;
+}
+
+.v-vlite .v-volumeArea {
   position: relative;
 }
 
-.plyr__volume input[type="range"] {
+.v-vlite .v-volumeBar {
   position: absolute;
+  left: 50%;
+  bottom: 1.65rem;
   width: 70px !important;
   height: 4px !important;
-  transform: rotate(-90deg);
   margin: 0 !important;
+  transform: translateX(-50%) rotate(-90deg);
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
   cursor: pointer;
 }
 
-.plyr--full-ui input[type="range"] {
-  color: var(--brand);
+.v-vlite .v-volumeArea:hover .v-volumeBar,
+.v-vlite .v-volumeBar:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.v-vlite .v-volumeBar:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+@media (max-width: 500px) {
+  .v-vlite .v-volumeBar {
+    display: none;
+  }
 }

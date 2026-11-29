@@ -1,6 +1,7 @@
 ---
 import "./global.css";
-import "plyr/dist/plyr.css";
+import "vlitejs/vlite.css";
+import "vlitejs/plugins/volume-bar.css";
 const baseUrl = import.meta.env.BASE_URL;
 ---
 
@@ -155,8 +156,8 @@ const baseUrl = import.meta.env.BASE_URL;
               <p class="msg" data-loading-message>Generando...</p>
             </div>
             
-            <!-- Aquí está el vídeo. Plyr lo envolverá automáticamente -->
-            <video data-result-video playsinline class="result-video hide" preload="metadata" aria-label="Vídeo generado"></video>
+            <!-- vLite.js añade sus controles al vídeo nativo -->
+            <video data-result-video playsinline class="result-video" preload="none" aria-label="Vídeo generado"></video>
             
           </div>
 

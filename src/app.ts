@@ -1,4 +1,7 @@
-import Plyr from 'plyr';
+// @ts-ignore -- vLite.js may not expose compatible declarations under TypeScript 7.
+import Vlitejs from 'vlitejs';
+// @ts-ignore -- plugin declarations may be missing; the plugin is runtime-compatible.
+import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
       type Tone = "info" | "error" | "success";
       type ResultState = "empty" | "loading" | "ready";
@@ -14,10 +17,10 @@ import Plyr from 'plyr';
       const workerUrl = rawWorkerUrl.replace(/\/+$/, "");
       const generateUrl = `${workerUrl}/generate`;
 
-      const q = <T extends Element>(selector: string): T => {
-        const element = document.querySelector<T>(selector);
+      const q = <T>(selector: string): T => {
+        const element = document.querySelector(selector);
         if (!element) throw new Error(`Elemento no encontrado en la página: ${selector}`);
-        return element;
+        return element as T;
       };
 
       const dropzone = q<HTMLLabelElement>("[data-dropzone]");
@@ -78,9 +81,20 @@ import Plyr from 'plyr';
       const resultFrame = q<HTMLElement>(".result-frame");
       const downloadLink = q<HTMLAnchorElement>("[data-download]");
 
-      // Inicializar Plyr
-      const player = new Plyr(resultVideo, {
-        controls: ['play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen'],
+      // Inicializar vLite.js y cargar el plugin de barra de volumen.
+      Vlitejs.registerPlugin('volume-bar', VlitejsVolumeBar);
+      const player = new Vlitejs(resultVideo, {
+        options: {
+          autoHide: true,
+          autoHideDelay: 3000,
+          controls: true,
+          fullscreen: true,
+          playPause: true,
+          progressBar: true,
+          time: true,
+          volume: true,
+        },
+        plugins: ['volume-bar'],
       });
 
       const historyWrap = q<HTMLElement>("[data-history-wrap]");
@@ -114,11 +128,9 @@ import Plyr from 'plyr';
         emptyResult.classList.toggle("hide", state !== "empty");
         loadingResult.classList.toggle("hide", state !== "loading");
         
-        // En lugar de ocultar el vídeo nativo, ocultamos el contenedor de Plyr
-        const plyrContainer = document.querySelector('.plyr');
-        if (plyrContainer) {
-          plyrContainer.classList.toggle("hide", !hasVideo);
-        }
+        // vLite envuelve el vídeo en su contenedor de controles.
+        const vliteContainer = resultFrame.querySelector('.v-vlite');
+        vliteContainer?.classList.toggle("hide", !hasVideo);
         
         resultFrame.classList.toggle("has-video", hasVideo);
         downloadLink.classList.toggle("show", hasVideo);
@@ -317,9 +329,9 @@ import Plyr from 'plyr';
           anchor.href = objectUrl;
           anchor.download = `privdark-${Date.now()}.mp4`;
           anchor.style.display = "none";
-          document.body.append(anchor);
+          document.body.appendChild(anchor);
           anchor.click();
-          anchor.remove();
+          anchor.parentNode?.removeChild(anchor);
           window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
         } catch (error: unknown) {
           setStatus(
@@ -331,11 +343,8 @@ import Plyr from 'plyr';
       });
 
       function openHistoryVideo(url: string): void {
-        player.pause();
-        player.source = {
-          type: 'video',
-          sources: [{ src: url, provider: 'html5' }]
-        };
+        player.player.pause();
+        player.player.setSource(url);
         setResultState("ready");
         setDownloadUrl(url);
       }
@@ -354,7 +363,7 @@ import Plyr from 'plyr';
         video.loop = false;
         video.playsInline = true;
         video.preload = "auto";
-        item.append(video);
+        item.appendChild(video);
         
         const playPreview = () => {
           if (!video.ended && video.paused) void video.play().catch(() => undefined);
@@ -375,7 +384,7 @@ import Plyr from 'plyr';
           }
         });
 
-        historyList.prepend(item);
+        historyList.insertBefore(item, historyList.firstChild);
         while (historyList.childElementCount > MAX_HISTORY_ITEMS) {
           const oldest = historyList.lastElementChild;
           if (!oldest) break;
@@ -385,7 +394,7 @@ import Plyr from 'plyr';
             oldVideo.removeAttribute("src");
             oldVideo.load();
           }
-          oldest.remove();
+          oldest.parentNode?.removeChild(oldest);
         }
       }
 
@@ -440,7 +449,7 @@ import Plyr from 'plyr';
         buttonLabel.textContent = "Generando...";
         updateGenerateButton();
         
-        player.pause();
+        player.player.pause();
         setResultState("loading");
         setStatus("Enviando imagen y parámetros al Worker...");
 
@@ -471,11 +480,8 @@ import Plyr from 'plyr';
 
           const url = await readSseStream(response.body);
           
-          // Usar Plyr para cargar la nueva fuente
-          player.source = {
-            type: 'video',
-            sources: [{ src: url, provider: 'html5' }]
-          };
+          // vLite carga la nueva fuente.
+          player.player.setSource(url);
           
           setResultState("ready");
           setDownloadUrl(url);
