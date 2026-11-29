@@ -1,5 +1,8 @@
+import 'vlitejs/vlite.css';
+
 // @ts-ignore -- vLite.js may not expose compatible declarations under TypeScript 7.
 import Vlitejs from 'vlitejs';
+
 // @ts-ignore -- plugin declarations may be missing; the plugin is runtime-compatible.
 import VlitejsVolumeBar from 'vlitejs/plugins/volume-bar.js';
 
