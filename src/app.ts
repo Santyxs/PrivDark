@@ -121,12 +121,7 @@ const player = new Vlitejs(resultVideo, {
   plugins: ["volume-bar"],
 });
 
-const vliteContainer = resultFrame.querySelector<HTMLElement>(".v-vlite");
-
-if (!vliteContainer) {
-  throw new Error("No se ha podido inicializar el contenedor de vLite.js.");
-}
-
+const vliteContainer = q<HTMLElement>(".result-frame .v-vlite");
 const historyWrap = q<HTMLElement>("[data-history-wrap]");
 const historyList = q<HTMLUListElement>("[data-history]");
 
