@@ -41,6 +41,9 @@ const modelMenu = q<HTMLElement>("[data-model-menu]");
 const modelCurrent = q<HTMLElement>("[data-model-current]");
 const modelBadge = q<HTMLElement>("[data-model-badge]");
 const modelOptions = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-model-option]"));
+const fpsControl = q<HTMLElement>("[data-fps-control]");
+const fpsInput = q<HTMLSelectElement>("[data-fps]");
+const fpsValue = q<HTMLElement>("[data-fps-value]");
 
 const modelNames: Record<string, string> = {
   wan22: "Wan 2.2",
@@ -57,7 +60,9 @@ const modelNames: Record<string, string> = {
 function syncModelPicker(): void {
   const audio = modelInput.value === "ltx23" || modelInput.value === "minimaxh3";
   const isTest = modelInput.value === "test";
+  const supportsRifeFps = modelInput.value === "wan22";
 
+  fpsControl.hidden = !supportsRifeFps;
   modelCurrent.textContent = modelNames[modelInput.value] ?? modelInput.value;
   modelBadge.textContent = isTest ? "PRUEBA" : audio ? "CON AUDIO" : "SIN AUDIO";
   modelBadge.classList.toggle("audio", audio && !isTest);
@@ -79,6 +84,7 @@ for (const option of modelOptions) {
   option.addEventListener("click", () => {
     modelInput.value = option.dataset.modelOption ?? "wan22";
     syncModelPicker();
+    updateOutputMeta();
     modelMenu.hidden = true;
     modelTrigger.setAttribute("aria-expanded", "false");
   });
@@ -234,6 +240,9 @@ resultVideo.addEventListener("error", () => {
 
 resultVideo.addEventListener("loadedmetadata", () => {
   resultFrame.classList.add("has-video");
+  if (Number.isFinite(resultVideo.duration) && resultVideo.duration > 0) {
+    updateOutputMeta(resultVideo.duration.toFixed(1));
+  }
 });
 
 function clearSelectedImage(): void {
@@ -289,6 +298,18 @@ function selectImage(file: File): void {
 function formatDuration(value: string): string {
   return Number(value).toFixed(1);
 }
+
+function selectedFpsDescription(): string {
+  const fps = Number(fpsInput.value) || 16;
+  return fps === 16 ? "16 FPS nativos" : `${fps} FPS · RIFE ${fps / 16}×`;
+}
+
+function updateOutputMeta(duration = formatDuration(durationInput.value)): void {
+  const fpsInfo = modelInput.value === "wan22" ? ` · ${selectedFpsDescription()}` : "";
+  outputMeta.textContent = `MP4 · ${duration} s${fpsInfo}`;
+}
+
+updateOutputMeta();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -646,11 +667,16 @@ stepsInput.addEventListener("input", () => {
   stepsValue.textContent = stepsInput.value;
 });
 
+fpsInput.addEventListener("change", () => {
+  fpsValue.textContent = `${fpsInput.value} FPS`;
+  updateOutputMeta();
+});
+
 durationInput.addEventListener("input", () => {
   const duration = formatDuration(durationInput.value);
 
   durationValue.textContent = duration;
-  outputMeta.textContent = `MP4 · ${duration} s`;
+  updateOutputMeta(duration);
 });
 
 
@@ -807,12 +833,20 @@ generateButton.addEventListener("click", async () => {
 
       form.append("image", selectedFile, selectedFile.name);
 
+      const requestedFps = Number(fpsInput.value) || 16;
+      const fpsDescription = selectedFpsDescription();
       form.append("params", JSON.stringify({
         prompt,
         model: modelInput.value,
         steps: Number(stepsInput.value),
         duration: Number(durationInput.value),
+        fps: requestedFps,
       }));
+
+      if (modelInput.value === "wan22") {
+        setStatus(`Enviando a Wan 2.2 · ${fpsDescription}…`);
+        setGenerationProgress(`Generando con Wan 2.2 · salida ${fpsDescription}…`);
+      }
 
       const response = await fetch(generateUrl, {
         method: "POST",
@@ -828,7 +862,9 @@ generateButton.addEventListener("click", async () => {
 
       setGenerationProgress("Conectando con Hugging Face y esperando estado del trabajo…");
       url = await readSseStream(response.body, controller.signal);
-      setStatus("Vídeo generado. Ya puedes reproducirlo o descargarlo.", "success");
+      const generatedFpsInfo = modelInput.value === "wan22" ? ` · ${selectedFpsDescription()}` : "";
+      setStatus(`Vídeo generado${generatedFpsInfo}. Ya puedes reproducirlo o descargarlo.`, "success");
+      updateOutputMeta();
     }
 
     if (controller.signal.aborted) throw createAbortError();

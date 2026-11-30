@@ -24,6 +24,8 @@ const MAX_DURATION = 10;
 const DEFAULT_STEPS = 3;
 const MIN_STEPS = 2;
 const MAX_STEPS = 12;
+const DEFAULT_WAN22_FPS = 16;
+const WAN22_ALLOWED_FPS = new Set([16, 32, 64, 128]);
 
 const RETRY_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 800;
@@ -178,6 +180,7 @@ async function handleGenerate(request: Request, env: Env, signal: AbortSignal): 
   }
 
   if (modelId === "wan22") {
+    const frameMultiplier = parseWan22Fps(params.fps);
     const spaceBase = getSpaceBase(env);
     const functionName = env.HF_FN_NAME?.trim();
     if (!functionName) throw new Error("Falta configurar HF_FN_NAME en el Worker.");
@@ -185,7 +188,7 @@ async function handleGenerate(request: Request, env: Env, signal: AbortSignal): 
     const sessionHash = crypto.randomUUID();
     const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
     throwIfAborted(signal);
-    const eventId = await submitJob(imagePath, image.name, prompt, steps, duration, spaceBase, functionName, sessionHash, env);
+    const eventId = await submitJob(imagePath, image.name, prompt, steps, duration, frameMultiplier, spaceBase, functionName, sessionHash, env);
     if (signal.aborted) {
       await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env);
       throw createAbortError();
@@ -196,6 +199,15 @@ async function handleGenerate(request: Request, env: Env, signal: AbortSignal): 
   const selectedModel = VIDEO_MODELS[modelId];
   if (!selectedModel) return jsonResponse({ error: "Modelo de vídeo desconocido." }, 400);
   return generateWithDynamicSpace(image, prompt, steps, duration, selectedModel, env, signal);
+}
+
+function parseWan22Fps(value: unknown): number {
+  if (typeof value === "undefined" || value === null || value === "") return DEFAULT_WAN22_FPS;
+  const fps = Number(value);
+  if (!Number.isInteger(fps) || !WAN22_ALLOWED_FPS.has(fps)) {
+    throw new HuggingFaceError("Wan 2.2 admite 16, 32, 64 o 128 FPS de salida.", 400);
+  }
+  return fps;
 }
 
 const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: string }> = {
@@ -522,7 +534,10 @@ function mapParameterValue(parameter: GradioParameter, prompt: string, steps: nu
   if (/motion/.test(name)) return defaultValue ?? firstChoice(parameter) ?? "";
   if (/duration|seconds|length|video.?length/.test(name)) return Math.max(duration, 2);
   if (/frames|num_frames|frame_count/.test(name)) return Math.max(9, Math.round(duration * 8) + 1);
-  if (/fps|frame.?rate/.test(name)) return 8;
+  if (/fps|frame.?rate/.test(name)) {
+    if (typeof defaultValue === "number" && Number.isFinite(defaultValue) && defaultValue > 0) return defaultValue;
+    return firstChoice(parameter) ?? 8;
+  }
   if (/steps|inference.?steps/.test(name)) return steps;
   if (/seed/.test(name)) return 42;
   if (/guidance|cfg|scale/.test(name)) return 6;
@@ -659,6 +674,7 @@ async function submitJob(
   prompt: string,
   steps: number,
   duration: number,
+  frameMultiplier: number,
   spaceBase: string,
   functionName: string,
   sessionHash: string,
@@ -688,7 +704,7 @@ async function submitJob(
     6,
     "UniPCMultistep",
     3.0,
-    16,
+    frameMultiplier,
     false,
     true,
   ];

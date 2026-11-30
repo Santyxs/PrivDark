@@ -497,6 +497,51 @@ textarea:focus-visible,
   cursor: pointer;
 }
 
+.fps-control {
+  grid-column: 1 / -1;
+}
+
+.fps-control[hidden] {
+  display: none;
+}
+
+.fps-select {
+  width: 100%;
+  min-height: 2.65rem;
+  padding: 0.55rem 2.35rem 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.68rem;
+  appearance: none;
+  background-color: #100d18;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #c9b0e8 50%),
+    linear-gradient(135deg, #c9b0e8 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-position: calc(100% - 1rem) 50%, calc(100% - 0.72rem) 50%;
+  background-size: 0.3rem 0.3rem;
+  color: var(--text);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.fps-select:focus-visible {
+  border-color: rgb(181 133 244 / 65%);
+  outline: 2px solid rgb(181 133 244 / 28%);
+  outline-offset: 2px;
+}
+
+.fps-select option {
+  background: #100d18;
+  color: var(--text);
+}
+
+.fps-help {
+  margin: 0.45rem 0 0;
+  color: #82788f;
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
 .help-text {
   grid-column: 1 / -1;
   display: flex;

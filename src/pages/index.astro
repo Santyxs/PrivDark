@@ -124,7 +124,20 @@ const baseUrl = import.meta.env.BASE_URL;
               </label>
               <input id="steps-range" name="steps" type="range" min="2" max="12" step="1" value="3" data-steps class="steps-range" />
             </div>
-            <p class="help-text"><span aria-hidden="true">ⓘ</span> Más duración o pasos requieren más GPU y tiempo de espera.</p>
+            <div class="param-control fps-control" data-fps-control>
+              <label class="param-label" for="fps-select">
+                <span>FPS de salida</span>
+                <span class="param-value" data-fps-value>16 FPS</span>
+              </label>
+              <select id="fps-select" name="fps" data-fps class="fps-select">
+                <option value="16" selected>16 FPS · Nativos</option>
+                <option value="32">32 FPS · RIFE 2×</option>
+                <option value="64">64 FPS · RIFE 4×</option>
+                <option value="128">128 FPS · RIFE 8×</option>
+              </select>
+              <p class="fps-help">Wan 2.2 genera a 16 FPS. Los valores superiores usan RIFE para interpolar fotogramas.</p>
+            </div>
+            <p class="help-text"><span aria-hidden="true">ⓘ</span> Más duración, pasos o interpolación requieren más procesamiento y tiempo de espera.</p>
           </div>
 
           <div class="actions">
