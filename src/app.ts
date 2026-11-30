@@ -106,6 +106,8 @@ const statusMessage = q<HTMLElement>("[data-status]");
 const emptyResult = q<HTMLElement>("[data-result-empty]");
 const loadingResult = q<HTMLElement>("[data-result-loading]");
 const loadingMessage = q<HTMLElement>("[data-loading-message]");
+const progressTrack = q<HTMLElement>("[data-generation-progress]");
+const progressFill = q<HTMLElement>("[data-generation-progress-fill]");
 const resultVideo = q<HTMLVideoElement>("[data-result-video]");
 const resultFrame = q<HTMLElement>(".result-frame");
 const downloadLink = q<HTMLAnchorElement>("[data-download]");
@@ -137,14 +139,66 @@ let isGenerating = false;
 let activeGenerationController: AbortController | null = null;
 let cancellationRequested = false;
 
-const loadingMessages = [
-  "Subiendo imagen...",
-  "Esperando GPU en Hugging Face...",
-  "Cargando el modelo...",
-  "Generando fotogramas...",
-  "Montando el MP4...",
-  "Casi listo...",
-];
+function setGenerationProgress(message: string, progress?: number | null): void {
+  loadingMessage.textContent = message;
+  if (typeof progress === "number" && Number.isFinite(progress)) {
+    const percentage = Math.max(0, Math.min(100, progress <= 1 ? progress * 100 : progress));
+    progressTrack.classList.remove("indeterminate");
+    progressFill.style.width = `${percentage}%`;
+    progressTrack.setAttribute("aria-valuenow", String(Math.round(percentage)));
+  } else {
+    progressTrack.classList.add("indeterminate");
+    progressFill.style.width = "35%";
+    progressTrack.removeAttribute("aria-valuenow");
+  }
+}
+
+function updateFromGradioEvent(raw: string): void {
+  let eventName = "message";
+  const dataLines: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.startsWith("event:")) eventName = line.slice(6).trim().toLowerCase();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+  }
+  if (!dataLines.length) return;
+
+  const data = dataLines.join("\n");
+  let payload: unknown;
+  try { payload = JSON.parse(data); } catch { payload = data; }
+  const record = isRecord(payload) ? payload : null;
+
+  if (eventName === "status" || eventName === "queue") {
+    const status = String(record?.status ?? record?.stage ?? record?.state ?? payload).toLowerCase();
+    if (/queue|pending|waiting|in_queue/.test(status)) {
+      const rank = record?.rank ?? record?.queue_position ?? record?.position;
+      const queueMessage = typeof rank === "number" && rank > 0 ? `En cola · posición ${rank}` : "En cola, esperando GPU…";
+      setGenerationProgress(queueMessage);
+      setStatus(queueMessage);
+    } else if (/process|running|start|active/.test(status)) {
+      setGenerationProgress("Generando vídeo…");
+      setStatus("Generando vídeo…");
+    } else if (/finish|complete|success/.test(status)) {
+      setGenerationProgress("Procesando resultado…");
+      setStatus("Procesando resultado…");
+    }
+    return;
+  }
+
+  if (eventName === "progress") {
+    let progress: number | null = null;
+    if (record) {
+      if (typeof record.progress === "number") progress = record.progress;
+      else if (typeof record.percentage === "number") progress = record.percentage;
+      else if (typeof record.current === "number" && typeof record.total === "number" && record.total > 0) progress = record.current / record.total;
+      else if (typeof record.completed === "number" && typeof record.total === "number" && record.total > 0) progress = record.completed / record.total;
+    }
+    const message = typeof record?.message === "string" && record.message.trim()
+      ? record.message.trim()
+      : "Generando vídeo…";
+    setGenerationProgress(message, progress);
+    setStatus(message);
+  }
+}
 
 function setStatus(message: string, tone: Tone = "info"): void {
   statusMessage.textContent = message;
@@ -270,7 +324,7 @@ function toVideoUrl(value: unknown): string | null {
   return new URL(`/gradio_api/file=${encodedPath}`, HF_SPACE).href;
 }
 
-function parseSseEvent(raw: string): string | null {
+function parseSseEvent(raw: string, onProgress?: (event: string) => void): string | null {
   let event = "message";
   const dataLines: string[] = [];
 
@@ -285,6 +339,7 @@ function parseSseEvent(raw: string): string | null {
   if (dataLines.length === 0) return null;
 
   const data = dataLines.join("\n");
+  if (event !== "complete" && event !== "error") onProgress?.(raw);
 
   if (event === "error") {
     let message = data;
@@ -359,7 +414,7 @@ async function readSseStream(body: ReadableStream<Uint8Array>, signal: AbortSign
         const event = buffer.slice(0, separator.index);
         buffer = buffer.slice(separator.index + separator[0].length);
 
-        const videoUrl = parseSseEvent(event);
+        const videoUrl = parseSseEvent(event, updateFromGradioEvent);
 
         if (videoUrl) {
           completed = true;
@@ -373,7 +428,7 @@ async function readSseStream(body: ReadableStream<Uint8Array>, signal: AbortSign
     buffer += decoder.decode();
 
     if (buffer.trim()) {
-      const videoUrl = parseSseEvent(buffer);
+      const videoUrl = parseSseEvent(buffer, updateFromGradioEvent);
       if (videoUrl) {
         completed = true;
         return videoUrl;
@@ -736,21 +791,14 @@ generateButton.addEventListener("click", async () => {
       : "Enviando imagen y parámetros al Worker...",
   );
 
-  let messageIndex = 0;
-
-  loadingMessage.textContent = loadingMessages[0];
-
-  const progressTimer = window.setInterval(() => {
-    messageIndex = Math.min(messageIndex + 1, loadingMessages.length - 1);
-    loadingMessage.textContent = loadingMessages[messageIndex];
-  }, 9_000);
+  setGenerationProgress(modelInput.value === "test" ? "Preparando vídeo de prueba…" : "Enviando imagen y parámetros…");
 
   try {
     let url: string;
 
     if (modelInput.value === "test") {
       setStatus("Creando vídeo de prueba con tu imagen...");
-      loadingMessage.textContent = "Montando fotogramas de prueba...";
+      setGenerationProgress("Montando fotogramas de prueba…");
       const duration = Math.max(1, Number(durationInput.value) || 3);
       url = await createStaticVideoFromImage(selectedFile, duration, controller.signal);
       setStatus("Vídeo de prueba listo (imagen estática). Comprueba el reproductor.", "success");
@@ -778,6 +826,7 @@ generateButton.addEventListener("click", async () => {
         throw new Error(await getResponseError(response));
       }
 
+      setGenerationProgress("Conectando con Hugging Face y esperando estado del trabajo…");
       url = await readSseStream(response.body, controller.signal);
       setStatus("Vídeo generado. Ya puedes reproducirlo o descargarlo.", "success");
     }
@@ -804,11 +853,12 @@ generateButton.addEventListener("click", async () => {
 
     setResultState("empty");
   } finally {
-    window.clearInterval(progressTimer);
-
     isGenerating = false;
     activeGenerationController = null;
     cancellationRequested = false;
+    progressTrack.classList.remove("indeterminate");
+    progressFill.style.width = "0%";
+    progressTrack.removeAttribute("aria-valuenow");
 
     generateButton.removeAttribute("aria-busy");
     spinner.classList.remove("show");

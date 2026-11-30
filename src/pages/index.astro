@@ -162,7 +162,8 @@ const baseUrl = import.meta.env.BASE_URL;
             </div>
             <div data-result-loading class="result-loading hide" aria-label="Generando vídeo">
               <div class="loading-orbit" aria-hidden="true"><span></span><span></span><span></span></div>
-              <p class="msg" data-loading-message>Generando...</p>
+              <p class="msg" data-loading-message>Preparando generación…</p>
+              <div class="generation-progress indeterminate" data-generation-progress role="progressbar" aria-label="Progreso de generación" aria-valuemin="0" aria-valuemax="100"><span data-generation-progress-fill></span></div>
             </div>
             
             <!-- vLite.js añade sus controles al vídeo nativo -->
