@@ -54,7 +54,7 @@ const baseUrl = import.meta.env.BASE_URL;
         <section class="studio-card stack" aria-label="Controles de generación">
           <div class="param-control model-control">
             <label class="param-label" for="model-select"><span>Modelo de vídeo</span></label>
-            <select id="model-select" data-model class="model-select sr-only" aria-hidden="true" tabindex="-1">
+            <select id="model-select" name="model" data-model class="model-select sr-only" aria-hidden="true" tabindex="-1">
               <option value="wan22">Wan 2.2</option>
               <option value="ltx23">LTX-2.3</option>
               <option value="wan22i2v">Wan 2.2 I2V</option>
@@ -88,7 +88,7 @@ const baseUrl = import.meta.env.BASE_URL;
           </div>
 
           <label class="dropzone" data-dropzone>
-            <input type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" data-file-input aria-label="Seleccionar imagen" />
+            <input id="image-input" name="image" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" data-file-input aria-label="Seleccionar imagen" />
             <span class="dropzone-empty" data-dropzone-empty>
               <span class="upload-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v3A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-3" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -105,7 +105,7 @@ const baseUrl = import.meta.env.BASE_URL;
               <div class="section-number" aria-hidden="true">02</div>
               <div><h2>Prompt</h2><p>Máx. 500 caracteres</p></div>
             </div>
-            <textarea rows="2" data-prompt class="prompt-field" placeholder="Movimiento, cámara, expresión..." aria-label="Describe el movimiento del vídeo"></textarea>
+            <textarea id="prompt-input" name="prompt" rows="2" data-prompt class="prompt-field" placeholder="Movimiento, cámara, expresión..." aria-label="Describe el movimiento del vídeo"></textarea>
             <div class="prompt-meta"><span data-prompt-count aria-live="polite">0 / 500</span></div>
           </div>
 
@@ -115,14 +115,14 @@ const baseUrl = import.meta.env.BASE_URL;
                 <span>Duración</span>
                 <span class="param-value"><span data-duration-value>5.0</span> s</span>
               </label>
-              <input id="duration-range" type="range" min="1" max="10" step="0.1" value="5" data-duration class="steps-range" />
+              <input id="duration-range" name="duration" type="range" min="1" max="10" step="0.1" value="5" data-duration class="steps-range" />
             </div>
             <div class="param-control">
               <label class="param-label" for="steps-range">
                 <span>Pasos</span>
                 <span class="param-value" data-steps-value>3</span>
               </label>
-              <input id="steps-range" type="range" min="2" max="12" step="1" value="3" data-steps class="steps-range" />
+              <input id="steps-range" name="steps" type="range" min="2" max="12" step="1" value="3" data-steps class="steps-range" />
             </div>
             <p class="help-text"><span aria-hidden="true">ⓘ</span> Más duración o pasos requieren más GPU y tiempo de espera.</p>
           </div>
