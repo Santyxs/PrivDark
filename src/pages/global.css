@@ -574,6 +574,39 @@ textarea:focus-visible,
   cursor: not-allowed;
 }
 
+.btn-cancel {
+  display: inline-flex;
+  width: 100%;
+  min-height: 2.85rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.68rem 1rem;
+  border: 1px solid rgb(255 130 151 / 32%);
+  border-radius: 0.78rem;
+  background: rgb(191 62 91 / 12%);
+  color: #ffb2c0;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.btn-cancel:hover:not(:disabled) {
+  border-color: rgb(255 130 151 / 58%);
+  background: rgb(191 62 91 / 20%);
+  color: #ffd1d9;
+}
+
+.btn-cancel:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.btn-cancel[hidden] {
+  display: none;
+}
+
 .btn-ghost {
   display: none;
   min-height: 2.65rem;

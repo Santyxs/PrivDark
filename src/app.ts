@@ -99,6 +99,7 @@ const durationInput = q<HTMLInputElement>("[data-duration]");
 const durationValue = q<HTMLElement>("[data-duration-value]");
 const outputMeta = q<HTMLElement>("[data-output-meta]");
 const generateButton = q<HTMLButtonElement>("[data-generate]");
+const cancelGenerationButton = q<HTMLButtonElement>("[data-cancel-generation]");
 const buttonLabel = q<HTMLElement>("[data-button-label]");
 const spinner = q<HTMLElement>("[data-spinner]");
 const statusMessage = q<HTMLElement>("[data-status]");
@@ -133,6 +134,8 @@ let selectedFile: File | null = null;
 let previewUrl: string | null = null;
 let currentDownloadUrl: string | null = null;
 let isGenerating = false;
+let activeGenerationController: AbortController | null = null;
+let cancellationRequested = false;
 
 const loadingMessages = [
   "Subiendo imagen...",
@@ -326,13 +329,24 @@ function parseSseEvent(raw: string): string | null {
   return url;
 }
 
-async function readSseStream(body: ReadableStream<Uint8Array>): Promise<string> {
+function createAbortError(): DOMException {
+  return new DOMException("La generación se ha cancelado.", "AbortError");
+}
+
+async function readSseStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
+
+  const cancelReader = () => {
+    void reader.cancel(signal.reason).catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancelReader, { once: true });
 
   try {
     while (true) {
+      if (signal.aborted) throw createAbortError();
       const { value, done } = await reader.read();
 
       if (done) break;
@@ -347,7 +361,10 @@ async function readSseStream(body: ReadableStream<Uint8Array>): Promise<string> 
 
         const videoUrl = parseSseEvent(event);
 
-        if (videoUrl) return videoUrl;
+        if (videoUrl) {
+          completed = true;
+          return videoUrl;
+        }
 
         separator = /\r?\n\r?\n/.exec(buffer);
       }
@@ -357,11 +374,19 @@ async function readSseStream(body: ReadableStream<Uint8Array>): Promise<string> 
 
     if (buffer.trim()) {
       const videoUrl = parseSseEvent(buffer);
-      if (videoUrl) return videoUrl;
+      if (videoUrl) {
+        completed = true;
+        return videoUrl;
+      }
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    signal.removeEventListener("abort", cancelReader);
+    if (!completed) await reader.cancel().catch(() => undefined);
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader can already be released after an abort.
+    }
   }
 
   throw new Error(
@@ -575,13 +600,21 @@ durationInput.addEventListener("input", () => {
 
 
 /** Crea un vídeo corto estático a partir de la imagen (modelo Test). */
-async function createStaticVideoFromImage(file: File, durationSec: number): Promise<string> {
+async function createStaticVideoFromImage(
+  file: File,
+  durationSec: number,
+  signal: AbortSignal,
+): Promise<string> {
+  if (signal.aborted) throw createAbortError();
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("No se pudo preparar el lienzo para el vídeo de prueba.");
+  if (!ctx) {
+    bitmap.close();
+    throw new Error("No se pudo preparar el lienzo para el vídeo de prueba.");
+  }
 
   const fps = 15;
   const stream = canvas.captureStream(fps);
@@ -594,50 +627,87 @@ async function createStaticVideoFromImage(file: File, durationSec: number): Prom
   const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
   if (!mimeType) {
     bitmap.close();
+    stream.getTracks().forEach((track) => track.stop());
     throw new Error("Este navegador no permite grabar un vídeo de prueba desde la imagen.");
   }
 
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
-  const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
-  };
+  let recorder: MediaRecorder | null = null;
+  let stopPromise: Promise<void> | null = null;
+  let recorderStarted = false;
+  try {
+    if (signal.aborted) throw createAbortError();
 
-  const stopPromise = new Promise<void>((resolve, reject) => {
-    recorder.onstop = () => resolve();
-    recorder.onerror = () => reject(new Error("Error al grabar el vídeo de prueba."));
-  });
-
-  const draw = () => {
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  };
-  draw();
-
-  recorder.start(100);
-  const started = performance.now();
-  await new Promise<void>((resolve) => {
-    const tick = () => {
-      draw();
-      if (performance.now() - started >= durationSec * 1000) {
-        resolve();
-        return;
-      }
-      requestAnimationFrame(tick);
+    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
     };
-    requestAnimationFrame(tick);
-  });
 
-  if (recorder.state !== "inactive") recorder.stop();
-  await stopPromise;
-  bitmap.close();
-  stream.getTracks().forEach((track) => track.stop());
+    stopPromise = new Promise<void>((resolve, reject) => {
+      recorder!.onstop = () => resolve();
+      recorder!.onerror = () => reject(new Error("Error al grabar el vídeo de prueba."));
+    });
 
-  if (!chunks.length) throw new Error("No se generó ningún fotograma en el vídeo de prueba.");
+    const draw = () => ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    draw();
+    recorder.start(100);
+    recorderStarted = true;
 
-  const extension = mimeType.includes("mp4") ? "mp4" : "webm";
-  const blob = new Blob(chunks, { type: mimeType.split(";")[0] });
-  return URL.createObjectURL(blob);
+    const started = performance.now();
+    await new Promise<void>((resolve, reject) => {
+      let frameId = 0;
+      const cleanup = () => signal.removeEventListener("abort", abort);
+      const abort = () => {
+        cancelAnimationFrame(frameId);
+        cleanup();
+        if (recorder && recorder.state !== "inactive") recorder.stop();
+        reject(createAbortError());
+      };
+      const tick = () => {
+        if (signal.aborted) {
+          abort();
+          return;
+        }
+        draw();
+        if (performance.now() - started >= durationSec * 1000) {
+          cleanup();
+          resolve();
+          return;
+        }
+        frameId = requestAnimationFrame(tick);
+      };
+
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+      else frameId = requestAnimationFrame(tick);
+    });
+
+    if (recorder.state !== "inactive") recorder.stop();
+    await stopPromise;
+    if (signal.aborted) throw createAbortError();
+    if (!chunks.length) throw new Error("No se generó ningún fotograma en el vídeo de prueba.");
+
+    const blob = new Blob(chunks, { type: mimeType.split(";")[0] });
+    return URL.createObjectURL(blob);
+  } catch (error: unknown) {
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (recorderStarted && stopPromise) await stopPromise.catch(() => undefined);
+    throw error;
+  } finally {
+    bitmap.close();
+    stream.getTracks().forEach((track) => track.stop());
+  }
 }
+
+cancelGenerationButton.addEventListener("click", () => {
+  if (!isGenerating || !activeGenerationController || cancellationRequested) return;
+
+  cancellationRequested = true;
+  cancelGenerationButton.disabled = true;
+  cancelGenerationButton.textContent = "Cancelando…";
+  setStatus("Cancelando la generación y deteniendo el trabajo remoto…");
+  activeGenerationController.abort();
+});
 
 generateButton.addEventListener("click", async () => {
   const prompt = promptInput.value.trim();
@@ -645,10 +715,16 @@ generateButton.addEventListener("click", async () => {
   if (!selectedFile || !prompt || isGenerating) return;
 
   isGenerating = true;
+  cancellationRequested = false;
+  const controller = new AbortController();
+  activeGenerationController = controller;
 
   generateButton.setAttribute("aria-busy", "true");
   spinner.classList.add("show");
   buttonLabel.textContent = "Generando...";
+  cancelGenerationButton.hidden = false;
+  cancelGenerationButton.disabled = false;
+  cancelGenerationButton.textContent = "Cancelar generación";
 
   updateGenerateButton();
 
@@ -676,7 +752,7 @@ generateButton.addEventListener("click", async () => {
       setStatus("Creando vídeo de prueba con tu imagen...");
       loadingMessage.textContent = "Montando fotogramas de prueba...";
       const duration = Math.max(1, Number(durationInput.value) || 3);
-      url = await createStaticVideoFromImage(selectedFile, duration);
+      url = await createStaticVideoFromImage(selectedFile, duration, controller.signal);
       setStatus("Vídeo de prueba listo (imagen estática). Comprueba el reproductor.", "success");
     } else {
       const form = new FormData();
@@ -695,15 +771,18 @@ generateButton.addEventListener("click", async () => {
         body: form,
         cache: "no-store",
         credentials: "omit",
+        signal: controller.signal,
       });
 
       if (!response.ok || !response.body) {
         throw new Error(await getResponseError(response));
       }
 
-      url = await readSseStream(response.body);
+      url = await readSseStream(response.body, controller.signal);
       setStatus("Vídeo generado. Ya puedes reproducirlo o descargarlo.", "success");
     }
+
+    if (controller.signal.aborted) throw createAbortError();
 
     player.player.setSource(url);
 
@@ -712,22 +791,31 @@ generateButton.addEventListener("click", async () => {
 
     addHistoryItem(url);
   } catch (error: unknown) {
-    setStatus(
-      error instanceof Error
-        ? error.message
-        : `Error inesperado: ${String(error)}`,
-      "error",
-    );
+    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      setStatus("Generación cancelada.");
+    } else {
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : `Error inesperado: ${String(error)}`,
+        "error",
+      );
+    }
 
     setResultState("empty");
   } finally {
     window.clearInterval(progressTimer);
 
     isGenerating = false;
+    activeGenerationController = null;
+    cancellationRequested = false;
 
     generateButton.removeAttribute("aria-busy");
     spinner.classList.remove("show");
     buttonLabel.textContent = "Generar";
+    cancelGenerationButton.hidden = true;
+    cancelGenerationButton.disabled = true;
+    cancelGenerationButton.textContent = "Cancelar generación";
 
     updateGenerateButton();
   }

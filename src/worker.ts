@@ -69,11 +69,13 @@ async function fetchWithRetry(
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt < attempts; attempt++) {
+    if (init?.signal?.aborted) throw createAbortError();
     try {
       const response = await fetch(input, init);
       if (!RETRYABLE_STATUS.has(response.status)) return response;
       lastResponse = response;
     } catch (error) {
+      if (init?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
       lastError = error;
     }
     if (attempt < attempts - 1) {
@@ -83,6 +85,14 @@ async function fetchWithRetry(
 
   if (lastResponse) return lastResponse;
   throw lastError;
+}
+
+function createAbortError(): DOMException {
+  return new DOMException("La generación fue cancelada por el usuario.", "AbortError");
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw createAbortError();
 }
 
 interface ParsedSseEvent {
@@ -119,8 +129,11 @@ export default {
         return withCors(jsonResponse({ error: "Origen no autorizado. Accede desde PrivDark." }, 403), origin, env);
       }
       try {
-        return withCors(await handleGenerate(request, env), origin, env);
+        return withCors(await handleGenerate(request, env, request.signal), origin, env);
       } catch (error: unknown) {
+        if (request.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+          return new Response(null, { status: 499 });
+        }
         const message = error instanceof Error
           ? error.message
           : "Error inesperado al generar el vídeo. Inténtalo de nuevo.";
@@ -137,10 +150,11 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function handleGenerate(request: Request, env: Env): Promise<Response> {
+async function handleGenerate(request: Request, env: Env, signal: AbortSignal): Promise<Response> {
   let form: FormData;
   try { form = await request.formData(); }
   catch { return jsonResponse({ error: "La petición debe enviarse como multipart/form-data (imagen + parámetros)." }, 400); }
+  throwIfAborted(signal);
 
   const image = form.get("image");
   if (!(image instanceof File)) return jsonResponse({ error: "Falta la imagen. Sube un archivo PNG, JPG o WEBP." }, 400);
@@ -167,14 +181,21 @@ async function handleGenerate(request: Request, env: Env): Promise<Response> {
     const spaceBase = getSpaceBase(env);
     const functionName = env.HF_FN_NAME?.trim();
     if (!functionName) throw new Error("Falta configurar HF_FN_NAME en el Worker.");
-    const imagePath = await uploadImageToSpace(image, spaceBase, env);
-    const eventId = await submitJob(imagePath, image.name, prompt, steps, duration, spaceBase, functionName, env);
-    return streamJobResult(spaceBase, functionName, eventId, env);
+    const gradio = await fetchGradioContext(spaceBase, functionName, env, signal);
+    const sessionHash = crypto.randomUUID();
+    const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
+    throwIfAborted(signal);
+    const eventId = await submitJob(imagePath, image.name, prompt, steps, duration, spaceBase, functionName, sessionHash, env);
+    if (signal.aborted) {
+      await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env);
+      throw createAbortError();
+    }
+    return streamJobResult(spaceBase, functionName, eventId, gradio, sessionHash, env, signal);
   }
 
   const selectedModel = VIDEO_MODELS[modelId];
   if (!selectedModel) return jsonResponse({ error: "Modelo de vídeo desconocido." }, 400);
-  return generateWithDynamicSpace(image, prompt, steps, duration, selectedModel, env);
+  return generateWithDynamicSpace(image, prompt, steps, duration, selectedModel, env, signal);
 }
 
 const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: string }> = {
@@ -189,24 +210,28 @@ const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: str
 
 async function generateWithDynamicSpace(
   image: File, prompt: string, steps: number, duration: number,
-  model: { readonly label: string; readonly space: string }, env: Env,
+  model: { readonly label: string; readonly space: string }, env: Env, signal: AbortSignal,
 ): Promise<Response> {
   const spaceBase = spaceUrl(model.space);
   let apiInfo: Record<string, unknown>;
   try {
-    apiInfo = await fetchSpaceApiInfo(spaceBase, env);
+    apiInfo = await fetchSpaceApiInfo(spaceBase, env, signal);
   } catch (error) {
+    throwIfAborted(signal);
     apiInfo = knownSpaceApiFallback(model.space);
     if (!Object.keys(apiInfo).length) throw error;
   }
   const detectedEndpoint = chooseVideoEndpoint(apiInfo);
   const endpoint = detectedEndpoint;
   if (!endpoint) throw new HuggingFaceError(`${model.label}: no se encontró un endpoint de generación de vídeo.`);
+  const gradio = await fetchGradioContext(spaceBase, endpoint.apiName, env, signal);
+  const sessionHash = crypto.randomUUID();
   let imageData: Record<string, unknown> | null = null;
   if (endpoint.imageIndex >= 0) {
-    const imagePath = await uploadImageToSpace(image, spaceBase, env);
+    const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
     imageData = createGradioFileData(imagePath, image.name, image.size, image.type, spaceBase);
   }
+  throwIfAborted(signal);
   const data = endpoint.parameters.map((parameter, index) =>
     index === endpoint.imageIndex && imageData ? imageData : mapParameterValue(parameter, prompt, steps, duration));
 
@@ -214,13 +239,14 @@ async function generateWithDynamicSpace(
   const submitResponse = await fetch(`${spaceBase}/gradio_api/call/${encodeURIComponent(apiName)}`, {
     method: "POST",
     headers: hfHeaders(env, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ data }),
+    body: JSON.stringify({ data, session_hash: sessionHash }),
   });
   if (submitResponse.status === 404) {
     const legacyResponse = await fetch(`${spaceBase}/run/${encodeURIComponent(apiName)}`, {
       method: "POST",
       headers: hfHeaders(env, { "Content-Type": "application/json" }),
       body: JSON.stringify({ data }),
+      signal,
     });
     if (legacyResponse.ok) {
       const legacyPayload: unknown = await legacyResponse.json().catch(() => null);
@@ -243,7 +269,11 @@ async function generateWithDynamicSpace(
   if (!isRecord(payload) || typeof payload.event_id !== "string" || !payload.event_id) {
     throw new HuggingFaceError(`${model.label}: Gradio no devolvió un identificador de trabajo. No se ha repetido la petición.`);
   }
-  return streamJobResult(spaceBase, apiName, payload.event_id, env);
+  if (signal.aborted) {
+    await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, payload.event_id, env);
+    throw createAbortError();
+  }
+  return streamJobResult(spaceBase, apiName, payload.event_id, gradio, sessionHash, env, signal);
 }
 
 interface GradioParameter {
@@ -259,6 +289,99 @@ interface GradioEndpoint {
   readonly imageIndex: number;
 }
 
+interface GradioContext {
+  readonly fnIndex: number | null;
+  readonly apiPrefix: string;
+}
+
+async function fetchGradioContext(
+  spaceBase: string,
+  apiName: string,
+  env: Env,
+  signal: AbortSignal,
+): Promise<GradioContext> {
+  const defaultContext: GradioContext = { fnIndex: null, apiPrefix: "gradio_api" };
+  let response: Response;
+  try {
+    response = await fetchWithRetry(`${spaceBase}/config`, {
+      headers: hfHeaders(env),
+      signal,
+    });
+  } catch (error) {
+    throwIfAborted(signal);
+    return defaultContext;
+  }
+  if (!response.ok) return defaultContext;
+
+  const config: unknown = await response.json().catch(() => null);
+  if (!isRecord(config)) return defaultContext;
+
+  const apiPrefix = typeof config.api_prefix === "string"
+    ? config.api_prefix.replace(/^\/+|\/+$/g, "")
+    : defaultContext.apiPrefix;
+  const dependencies = Array.isArray(config.dependencies) ? config.dependencies : [];
+  const normalizedName = apiName.replace(/^\/+/, "");
+
+  for (let index = 0; index < dependencies.length; index++) {
+    const dependency = dependencies[index];
+    if (!isRecord(dependency) || typeof dependency.api_name !== "string") continue;
+    if (dependency.api_name.replace(/^\/+/, "") !== normalizedName) continue;
+
+    const fnIndex = typeof dependency.id === "number" && Number.isInteger(dependency.id)
+      ? dependency.id
+      : index;
+    return { fnIndex, apiPrefix };
+  }
+
+  return { fnIndex: null, apiPrefix };
+}
+
+async function cancelGradioJob(
+  spaceBase: string,
+  apiPrefix: string,
+  fnIndex: number | null,
+  sessionHash: string,
+  eventId: string,
+  env: Env,
+): Promise<void> {
+  if (fnIndex === null || !Number.isInteger(fnIndex) || !sessionHash || !eventId) return;
+
+  const safePrefix = apiPrefix
+    .split("/")
+    .filter((segment) => /^[a-zA-Z0-9_-]+$/.test(segment))
+    .join("/");
+  const primaryRoot = safePrefix ? `${spaceBase}/${safePrefix}` : spaceBase;
+  const fallbackRoot = primaryRoot === `${spaceBase}/gradio_api`
+    ? spaceBase
+    : `${spaceBase}/gradio_api`;
+  const body = JSON.stringify({ event_id: eventId, session_hash: sessionHash, fn_index: fnIndex });
+  const init: RequestInit = {
+    method: "POST",
+    headers: hfHeaders(env, { "Content-Type": "application/json" }),
+    body,
+  };
+
+  try {
+    let response = await fetch(`${primaryRoot}/cancel`, init);
+    if (response.status === 404 && fallbackRoot !== primaryRoot) {
+      response = await fetch(`${fallbackRoot}/cancel`, init);
+    }
+    if (!response.ok) return;
+
+    const resetInit: RequestInit = {
+      method: "POST",
+      headers: hfHeaders(env, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ event_id: eventId }),
+    };
+    const resetResponse = await fetch(`${primaryRoot}/reset`, resetInit);
+    if (resetResponse.status === 404 && fallbackRoot !== primaryRoot) {
+      await fetch(`${fallbackRoot}/reset`, resetInit);
+    }
+  } catch {
+    // Best effort: closing the result stream still stops the browser from waiting.
+  }
+}
+
 function knownSpaceApiFallback(spaceId: string): Record<string, unknown> {
   const endpoint: Record<string, unknown> = {};
   const parameter = (name: string, type: string, defaultValue?: unknown, choices?: unknown[]) => ({
@@ -267,15 +390,15 @@ function knownSpaceApiFallback(spaceId: string): Record<string, unknown> {
   return Object.keys(endpoint).length ? { named_endpoints: endpoint } : {};
 }
 
-async function fetchSpaceApiInfo(spaceBase: string, env: Env): Promise<Record<string, unknown>> {
+async function fetchSpaceApiInfo(spaceBase: string, env: Env, signal: AbortSignal): Promise<Record<string, unknown>> {
   for (const route of ["/gradio_api/info", "/info"]) {
-    const response = await fetchWithRetry(`${spaceBase}${route}`, { headers: hfHeaders(env) });
+    const response = await fetchWithRetry(`${spaceBase}${route}`, { headers: hfHeaders(env), signal });
     if (!response.ok) continue;
     const payload: unknown = await response.json().catch(() => null);
     if (isRecord(payload) && isRecord(payload.named_endpoints)) return payload;
   }
 
-  const openApiResponse = await fetchWithRetry(`${spaceBase}/gradio_api/openapi.json`, { headers: hfHeaders(env) });
+  const openApiResponse = await fetchWithRetry(`${spaceBase}/gradio_api/openapi.json`, { headers: hfHeaders(env), signal });
   if (openApiResponse.ok) {
     const spec: unknown = await openApiResponse.json().catch(() => null);
     if (isRecord(spec) && isRecord(spec.paths)) {
@@ -303,7 +426,7 @@ async function fetchSpaceApiInfo(spaceBase: string, env: Env): Promise<Record<st
 
   // Gradio 5/6 config can still describe API events even when the legacy info
   // endpoint is absent or has a different schema.
-  const configResponse = await fetchWithRetry(`${spaceBase}/config`, { headers: hfHeaders(env) });
+  const configResponse = await fetchWithRetry(`${spaceBase}/config`, { headers: hfHeaders(env), signal });
   if (configResponse.ok) {
     const config: unknown = await configResponse.json().catch(() => null);
     if (isRecord(config) && Array.isArray(config.dependencies) && Array.isArray(config.components)) {
@@ -437,11 +560,28 @@ function responseFromLegacyGradioResult(data: unknown[], spaceBase: string): Res
   const body = `event: complete\ndata: ${JSON.stringify(rewritten)}\n\n`;
   return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
 }
-async function streamJobResult(spaceBase: string, functionName: string, eventId: string, env: Env): Promise<Response> {
+async function streamJobResult(
+  spaceBase: string,
+  functionName: string,
+  eventId: string,
+  gradio: GradioContext,
+  sessionHash: string,
+  env: Env,
+  signal: AbortSignal,
+): Promise<Response> {
   // Safe to retry: reading the result stream of an already-submitted job is idempotent.
-  const upstream = await fetchWithRetry(`${spaceBase}/gradio_api/call/${encodeURIComponent(functionName)}/${encodeURIComponent(eventId)}`, {
-    headers: hfHeaders(env, { Accept: "text/event-stream" }),
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetchWithRetry(`${spaceBase}/gradio_api/call/${encodeURIComponent(functionName)}/${encodeURIComponent(eventId)}`, {
+      headers: hfHeaders(env, { Accept: "text/event-stream" }),
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) {
+      await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env);
+    }
+    throw error;
+  }
   if (!upstream.ok || !upstream.body) {
     const detail = await readResponseDetail(upstream);
     throw new HuggingFaceError(buildHuggingFaceError("recibir el vídeo", detail, upstream.status), clientStatus(upstream.status));
@@ -451,7 +591,12 @@ async function streamJobResult(spaceBase: string, functionName: string, eventId:
     const detail = await readResponseDetail(upstream);
     throw new HuggingFaceError(buildHuggingFaceError("recibir el vídeo", detail || `Contenido inesperado (${contentType || "desconocido"}).`, upstream.status), 502);
   }
-  return new Response(forwardSseWithReadableErrors(upstream.body, spaceBase), {
+  return new Response(forwardSseWithReadableErrors(
+    upstream.body,
+    spaceBase,
+    () => cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env),
+    signal,
+  ), {
     status: 200,
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-Content-Type-Options": "nosniff" },
   });
@@ -473,7 +618,7 @@ function getSpaceBase(env: Env): string {
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
-async function uploadImageToSpace(file: File, spaceBase: string, env: Env): Promise<string> {
+async function uploadImageToSpace(file: File, spaceBase: string, env: Env, signal: AbortSignal): Promise<string> {
   const form = new FormData();
   form.append("files", file, safeFileName(file.name));
 
@@ -482,6 +627,7 @@ async function uploadImageToSpace(file: File, spaceBase: string, env: Env): Prom
     method: "POST",
     headers: hfHeaders(env),
     body: form,
+    signal,
   });
 
   if (!response.ok) {
@@ -515,6 +661,7 @@ async function submitJob(
   duration: number,
   spaceBase: string,
   functionName: string,
+  sessionHash: string,
   env: Env,
 ): Promise<string> {
   const encodedImagePath = imagePath.split("/").map(encodeURIComponent).join("/");
@@ -550,7 +697,7 @@ async function submitJob(
   const response = await fetch(`${spaceBase}/gradio_api/call/${encodeURIComponent(functionName)}`, {
     method: "POST",
     headers: hfHeaders(env, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ data }),
+    body: JSON.stringify({ data, session_hash: sessionHash }),
   });
 
   if (!response.ok) {
@@ -578,11 +725,24 @@ async function submitJob(
   return payload.event_id;
 }
 
-function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceBase: string): ReadableStream<Uint8Array> {
+function forwardSseWithReadableErrors(
+  source: ReadableStream<Uint8Array>,
+  spaceBase: string,
+  cancelJob: () => Promise<void>,
+  signal: AbortSignal,
+): ReadableStream<Uint8Array> {
   const reader = source.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let released = false;
+  let terminal = false;
+  let cancelPromise: Promise<void> | null = null;
+
+  const cancelUpstream = (): Promise<void> => {
+    if (terminal) return Promise.resolve();
+    if (!cancelPromise) cancelPromise = cancelJob();
+    return cancelPromise;
+  };
 
   const releaseReader = (): void => {
     if (released) return;
@@ -599,6 +759,7 @@ function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceB
         while (true) {
           const { value, done } = await reader.read();
           if (done) {
+            terminal = true;
             buffer += decoder.decode();
             if (buffer.trim()) {
               const finalEvent = parseSseEvent(buffer);
@@ -625,6 +786,7 @@ function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceB
 
             const parsed = parseSseEvent(block);
             if (parsed.event === "error") {
+              terminal = true;
               const message = buildHuggingFaceError("generar el vídeo", extractSseError(parsed.data));
               controller.enqueue(encoder.encode(encodeSseError(message)));
               await reader.cancel().catch(() => undefined);
@@ -633,6 +795,7 @@ function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceB
               return;
             }
 
+            if (parsed.event === "complete") terminal = true;
             controller.enqueue(encoder.encode(rewriteCompletedSse(block, spaceBase)));
             emitted = true;
           }
@@ -640,6 +803,16 @@ function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceB
           if (emitted) return;
         }
       } catch {
+        if (signal.aborted) {
+          await cancelUpstream();
+          await reader.cancel().catch(() => undefined);
+          try {
+            controller.close();
+          } catch {
+          }
+          releaseReader();
+          return;
+        }
         const message =
           "Se interrumpió la conexión con Hugging Face mientras se generaba el vídeo. Comprueba el estado del Space y vuelve a intentarlo cuando esté disponible. No se ha enviado un segundo trabajo automáticamente.";
         try {
@@ -652,6 +825,7 @@ function forwardSseWithReadableErrors(source: ReadableStream<Uint8Array>, spaceB
       }
     },
     async cancel(reason) {
+      await cancelUpstream();
       await reader.cancel(reason).catch(() => undefined);
       releaseReader();
     },
