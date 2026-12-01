@@ -1210,7 +1210,7 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   // ZeroGPU a veces reporta el límite de cuota como un 404 genérico en el stream SSE.
   if (isNotFound && /generar el vídeo|iniciar la generación/i.test(action)) {
     return (
-      "Cuota de ZeroGPU agotada (o el Space no está disponible). Espera un rato o revisa tu límite en Hugging Face." +
+      "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." +
       suffix
     );
   }
@@ -1225,7 +1225,7 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   }
   if (status === 429 || isQuotaError(cleanDetail)) {
     return (
-      "Cuota de ZeroGPU agotada. Espera a que se renueve o usa un token con más límite." +
+      "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." +
       suffix
     );
   }
