@@ -1210,10 +1210,7 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   // ZeroGPU a veces reporta el límite de cuota como un 404 genérico en el stream SSE.
   if (isNotFound && /generar el vídeo|iniciar la generación/i.test(action)) {
     return (
-      "No se ha podido generar el vídeo. Lo más habitual es haber agotado la cuota gratuita de ZeroGPU de Hugging Face " +
-      "(aunque el Space a veces lo reporta como 404). " +
-      "Comprueba tu límite en https://huggingface.co/settings/billing o autentica con un HF_TOKEN con más cuota. " +
-      "También puede deberse a un fallo temporal del Space. PrivDark no ha repetido la generación." +
+      "Cuota de ZeroGPU agotada (o el Space no está disponible). Espera un rato o revisa tu límite en Hugging Face." +
       suffix
     );
   }
@@ -1228,9 +1225,7 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   }
   if (status === 429 || isQuotaError(cleanDetail)) {
     return (
-      "Has agotado el límite de uso de GPU (ZeroGPU) de Hugging Face. " +
-      "Espera a que se renueve la cuota o usa una cuenta/token con más límite. " +
-      "PrivDark no ha repetido la generación para no consumir más cuota." +
+      "Cuota de ZeroGPU agotada. Espera a que se renueve o usa un token con más límite." +
       suffix
     );
   }
