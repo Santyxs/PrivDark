@@ -464,3 +464,516 @@ function parseSseEvent(raw: string, onProgress?: (event: string) => void): strin
 
   return url;
 }
+
+function createAbortError(): DOMException {
+  return new DOMException("La generación se ha cancelado.", "AbortError");
+}
+
+async function readSseStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let completed = false;
+
+  const cancelReader = () => {
+    void reader.cancel(signal.reason).catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancelReader, { once: true });
+
+  try {
+    while (true) {
+      if (signal.aborted) throw createAbortError();
+      const { value, done } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      let separator = /\r?\n\r?\n/.exec(buffer);
+
+      while (separator && separator.index !== undefined) {
+        const event = buffer.slice(0, separator.index);
+        buffer = buffer.slice(separator.index + separator[0].length);
+
+        const videoUrl = parseSseEvent(event, updateFromGradioEvent);
+
+        if (videoUrl) {
+          completed = true;
+          return videoUrl;
+        }
+
+        separator = /\r?\n\r?\n/.exec(buffer);
+      }
+    }
+
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      const videoUrl = parseSseEvent(buffer, updateFromGradioEvent);
+      if (videoUrl) {
+        completed = true;
+        return videoUrl;
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", cancelReader);
+    if (!completed) await reader.cancel().catch(() => undefined);
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader can already be released after an abort.
+    }
+  }
+
+  throw new Error(
+    "La conexión se cerró antes de recibir el vídeo (timeout o Space no disponible). Inténtalo más tarde.",
+  );
+}
+
+async function getResponseError(response: Response): Promise<string> {
+  const body = (await response.text().catch(() => "")).trim();
+
+  if (body) {
+    try {
+      const parsed: unknown = JSON.parse(body);
+
+      if (isRecord(parsed)) {
+        for (const key of ["error", "message", "detail"]) {
+          if (typeof parsed[key] === "string" && parsed[key]) {
+            return parsed[key];
+          }
+        }
+      }
+    } catch {
+      // Se devuelve el cuerpo original.
+    }
+
+    return body;
+  }
+
+  return `El servidor respondió con error ${response.status} (${response.statusText || "sin detalle"}).`;
+}
+
+function setDownloadUrl(url: string): void {
+  currentDownloadUrl = url;
+  downloadLink.href = url;
+}
+
+downloadLink.addEventListener("click", async (event) => {
+  const url = currentDownloadUrl;
+  event.preventDefault();
+
+  if (!url) return;
+
+  try {
+    const response = await fetch(url, {
+      mode: "cors",
+      credentials: "omit",
+    });
+
+    if (!response.ok) {
+      throw new Error(`No se pudo descargar el MP4 (código ${response.status}).`);
+    }
+
+    const blob = await response.blob();
+
+    if (!blob.size) {
+      throw new Error("El servidor de vídeo devolvió un archivo vacío.");
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+
+    anchor.href = objectUrl;
+    anchor.download = `privdark-${Date.now()}.mp4`;
+    anchor.style.display = "none";
+
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.parentNode?.removeChild(anchor);
+
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  } catch (error: unknown) {
+    setStatus(
+      error instanceof Error
+        ? error.message
+        : "No se pudo descargar el vídeo. Prueba a abrir el enlace directamente.",
+      "error",
+    );
+
+    window.location.assign(url);
+  }
+});
+
+function openHistoryVideo(url: string): void {
+  player.player.pause();
+  player.player.setSource(url);
+
+  setDownloadUrl(url);
+  setResultState("ready");
+}
+
+function addHistoryItem(url: string): void {
+  historyWrap.classList.add("show");
+
+  const item = document.createElement("li");
+
+  item.className = "history-item";
+  item.tabIndex = 0;
+  item.setAttribute("role", "button");
+  item.setAttribute("aria-label", "Reproducir vídeo generado");
+
+  const video = document.createElement("video");
+
+  video.src = url;
+  video.muted = true;
+  video.loop = false;
+  video.playsInline = true;
+  video.preload = "auto";
+
+  item.appendChild(video);
+
+  const playPreview = () => {
+    if (!video.ended && video.paused) {
+      void video.play().catch(() => undefined);
+    }
+  };
+
+  video.addEventListener("loadeddata", playPreview, { once: true });
+
+  const previewObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        playPreview();
+      } else {
+        video.pause();
+      }
+    }
+  }, { threshold: 0.15 });
+
+  previewObserver.observe(item);
+
+  item.addEventListener("click", () => openHistoryVideo(url));
+
+  item.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openHistoryVideo(url);
+    }
+  });
+
+  historyList.insertBefore(item, historyList.firstChild);
+
+  while (historyList.childElementCount > MAX_HISTORY_ITEMS) {
+    const oldest = historyList.lastElementChild;
+
+    if (!oldest) break;
+
+    const oldVideo = oldest.querySelector("video");
+
+    if (oldVideo) {
+      oldVideo.pause();
+      oldVideo.removeAttribute("src");
+      oldVideo.load();
+    }
+
+    oldest.parentNode?.removeChild(oldest);
+  }
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files?.[0];
+
+  if (file) selectImage(file);
+
+  fileInput.value = "";
+});
+
+for (const eventName of ["dragenter", "dragover"] as const) {
+  dropzone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    dropzone.dataset.active = "true";
+  });
+}
+
+for (const eventName of ["dragleave", "drop"] as const) {
+  dropzone.addEventListener(eventName, () => {
+    dropzone.dataset.active = "false";
+  });
+}
+
+dropzone.addEventListener("drop", (event) => {
+  event.preventDefault();
+
+  const file = (event as DragEvent).dataTransfer?.files[0];
+
+  if (file) selectImage(file);
+});
+
+window.addEventListener("paste", (event: ClipboardEvent) => {
+  const file = event.clipboardData?.files[0];
+
+  if (file) selectImage(file);
+});
+
+promptInput.maxLength = MAX_PROMPT_LENGTH;
+
+promptInput.addEventListener("input", () => {
+  promptCount.textContent = `${promptInput.value.length} / ${MAX_PROMPT_LENGTH}`;
+  updateGenerateButton();
+});
+
+stepsInput.addEventListener("input", () => {
+  stepsValue.textContent = stepsInput.value;
+});
+
+fpsInput.addEventListener("change", () => {
+  fpsValue.textContent = fpsInput.value === "auto" ? "Automático" : `${fpsInput.value} FPS`;
+  updateOutputMeta();
+});
+
+durationInput.addEventListener("input", () => {
+  const duration = formatDuration(durationInput.value);
+
+  durationValue.textContent = duration;
+  updateOutputMeta(duration);
+});
+
+
+/** Crea un vídeo corto estático a partir de la imagen (modelo Test). */
+async function createStaticVideoFromImage(
+  file: File,
+  durationSec: number,
+  signal: AbortSignal,
+): Promise<string> {
+  if (signal.aborted) throw createAbortError();
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    bitmap.close();
+    throw new Error("No se pudo preparar el lienzo para el vídeo de prueba.");
+  }
+
+  const fps = 15;
+  const stream = canvas.captureStream(fps);
+  const mimeCandidates = [
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+    "video/mp4",
+  ];
+  const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  if (!mimeType) {
+    bitmap.close();
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error("Este navegador no permite grabar un vídeo de prueba desde la imagen.");
+  }
+
+  let recorder: MediaRecorder | null = null;
+  let stopPromise: Promise<void> | null = null;
+  let recorderStarted = false;
+  try {
+    if (signal.aborted) throw createAbortError();
+
+    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+
+    stopPromise = new Promise<void>((resolve, reject) => {
+      recorder!.onstop = () => resolve();
+      recorder!.onerror = () => reject(new Error("Error al grabar el vídeo de prueba."));
+    });
+
+    const draw = () => ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    draw();
+    recorder.start(100);
+    recorderStarted = true;
+
+    const started = performance.now();
+    await new Promise<void>((resolve, reject) => {
+      let frameId = 0;
+      const cleanup = () => signal.removeEventListener("abort", abort);
+      const abort = () => {
+        cancelAnimationFrame(frameId);
+        cleanup();
+        if (recorder && recorder.state !== "inactive") recorder.stop();
+        reject(createAbortError());
+      };
+      const tick = () => {
+        if (signal.aborted) {
+          abort();
+          return;
+        }
+        draw();
+        if (performance.now() - started >= durationSec * 1000) {
+          cleanup();
+          resolve();
+          return;
+        }
+        frameId = requestAnimationFrame(tick);
+      };
+
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+      else frameId = requestAnimationFrame(tick);
+    });
+
+    if (recorder.state !== "inactive") recorder.stop();
+    await stopPromise;
+    if (signal.aborted) throw createAbortError();
+    if (!chunks.length) throw new Error("No se generó ningún fotograma en el vídeo de prueba.");
+
+    const blob = new Blob(chunks, { type: mimeType.split(";")[0] });
+    return URL.createObjectURL(blob);
+  } catch (error: unknown) {
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (recorderStarted && stopPromise) await stopPromise.catch(() => undefined);
+    throw error;
+  } finally {
+    bitmap.close();
+    stream.getTracks().forEach((track) => track.stop());
+  }
+}
+
+cancelGenerationButton.addEventListener("click", () => {
+  if (!isGenerating || !activeGenerationController || cancellationRequested) return;
+
+  cancellationRequested = true;
+  cancelGenerationButton.disabled = true;
+  cancelGenerationButton.textContent = "Cancelando…";
+  setStatus("Cancelando la generación y deteniendo el trabajo remoto…");
+  activeGenerationController.abort();
+});
+
+generateButton.addEventListener("click", async () => {
+  const prompt = promptInput.value.trim();
+
+  if (!selectedFile || !prompt || isGenerating) return;
+
+  isGenerating = true;
+  cancellationRequested = false;
+  const controller = new AbortController();
+  activeGenerationController = controller;
+
+  generateButton.setAttribute("aria-busy", "true");
+  spinner.classList.add("show");
+  buttonLabel.textContent = "Generando...";
+  cancelGenerationButton.hidden = false;
+  cancelGenerationButton.disabled = false;
+  cancelGenerationButton.textContent = "Cancelar generación";
+
+  updateGenerateButton();
+
+  player.player.pause();
+  setResultState("loading");
+  setStatus(
+    modelInput.value === "test"
+      ? "Preparando vídeo de prueba con tu imagen..."
+      : "Enviando imagen y parámetros al Worker...",
+  );
+
+  setGenerationProgress(modelInput.value === "test" ? "Preparando vídeo de prueba…" : "Enviando imagen y parámetros…");
+
+  try {
+    let url: string;
+
+    if (modelInput.value === "test") {
+      setStatus("Creando vídeo de prueba con tu imagen...");
+      setGenerationProgress("Montando fotogramas de prueba…");
+      const duration = Math.max(1, Number(durationInput.value) || 3);
+      url = await createStaticVideoFromImage(selectedFile, duration, controller.signal);
+      setStatus("Vídeo de prueba listo (imagen estática). Comprueba el reproductor.", "success");
+    } else {
+      const form = new FormData();
+
+      form.append("image", selectedFile, selectedFile.name);
+
+      const requestedFps = modelInput.value === "wan22" ? Number(fpsInput.value) || 16 : fpsInput.value;
+      const fpsDescription = selectedFpsDescription();
+      form.append("params", JSON.stringify({
+        prompt,
+        model: modelInput.value,
+        steps: Number(stepsInput.value),
+        duration: Number(durationInput.value),
+        fps: requestedFps,
+      }));
+
+      if (modelInput.value !== "test") {
+        setStatus(`Enviando a ${modelNames[modelInput.value] ?? modelInput.value} · ${fpsDescription}…`);
+        setGenerationProgress(`Generando con ${modelNames[modelInput.value] ?? modelInput.value} · ${fpsDescription}…`);
+      }
+
+      const response = await fetch(generateUrl, {
+        method: "POST",
+        body: form,
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(await getResponseError(response));
+      }
+
+      setGenerationProgress("Conectando con Hugging Face y esperando estado del trabajo…");
+      url = await readSseStream(response.body, controller.signal);
+      const generatedFpsInfo = modelInput.value !== "test" ? ` · ${selectedFpsDescription()}` : "";
+      const usedSpace = response.headers.get("X-PrivDark-Space");
+      const usedSpaceInfo = usedSpace ? ` · Space: ${usedSpace}` : "";
+      setStatus(`Vídeo generado${generatedFpsInfo}${usedSpaceInfo}. Ya puedes reproducirlo o descargarlo.`, "success");
+      updateOutputMeta();
+    }
+
+    if (controller.signal.aborted) throw createAbortError();
+
+    player.player.setSource(url);
+
+    setDownloadUrl(url);
+    setResultState("ready");
+
+    addHistoryItem(url);
+  } catch (error: unknown) {
+    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      setStatus("Generación cancelada.");
+    } else {
+      setStatus(
+        error instanceof Error
+          ? error.message
+          : `Error inesperado: ${String(error)}`,
+        "error",
+      );
+    }
+
+    setResultState("empty");
+  } finally {
+    isGenerating = false;
+    activeGenerationController = null;
+    cancellationRequested = false;
+    progressTrack.classList.remove("indeterminate");
+    progressFill.style.width = "0%";
+    progressTrack.removeAttribute("aria-valuenow");
+
+    generateButton.removeAttribute("aria-busy");
+    spinner.classList.remove("show");
+    buttonLabel.textContent = "Generar";
+    cancelGenerationButton.hidden = true;
+    cancelGenerationButton.disabled = true;
+    cancelGenerationButton.textContent = "Cancelar generación";
+
+    updateGenerateButton();
+  }
+});
+
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted && previewUrl) {
+    URL.revokeObjectURL(previewUrl);
+  }
+}, { once: true });
+
+setResultState("empty");
+updateGenerateButton();
