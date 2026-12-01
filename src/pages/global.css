@@ -1,4 +1,5 @@
 :root {
+  --grad-input: var(--grad-input);
   color-scheme: dark;
   --ink: #08070d;
   --surface: #100d18;
@@ -16,10 +17,7 @@
   --pad: clamp(1rem, 3.5vw, 1.5rem);
   --radius: 1rem;
   --touch: 46px;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 *,
@@ -31,7 +29,6 @@
 html {
   min-width: 320px;
   background: var(--ink);
-  -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-behavior: smooth;
 }
@@ -432,7 +429,7 @@ textarea:focus-visible,
   border: 1px solid var(--line-strong);
   border-radius: 0.8rem;
   outline: none;
-  background: linear-gradient(145deg, rgb(8 7 13 / 90%), rgb(13 10 18 / 95%));
+  background: var(--grad-input);
   color: #f2edf8;
   line-height: 1.6;
   transition: border-color 160ms ease, box-shadow 160ms ease;
@@ -749,7 +746,6 @@ textarea:focus-visible,
   display: grid;
   width: 100%;
   min-height: 0;
-  aspect-ratio: auto;
   max-height: none;
   overflow: visible;
   place-items: center;
@@ -830,9 +826,6 @@ textarea:focus-visible,
   inset: 0.35rem;
   border: 1px solid rgb(189 146 236 / 15%);
   border-radius: 50%;
-}
-
-.empty-art-ring-one {
   transform: rotateX(63deg) rotate(-25deg);
 }
 
@@ -874,7 +867,6 @@ textarea:focus-visible,
   line-height: 1.65;
 }
 
-
 .generation-progress {
   width: min(15rem, 80%);
   height: 3px;
@@ -901,7 +893,6 @@ textarea:focus-visible,
 
 @keyframes progress-slide {
   0% { transform: translateX(-120%); }
-  50% { transform: translateX(190%); }
   100% { transform: translateX(360%); }
 }
 
@@ -917,32 +908,7 @@ textarea:focus-visible,
   animation: spin 1.4s linear infinite;
 }
 
-.loading-orbit span {
-  position: absolute;
-  width: 0.38rem;
-  height: 0.38rem;
-  border-radius: 50%;
-  background: var(--glow);
-  box-shadow: 0 0 10px rgb(214 183 255 / 70%);
-}
-
-.loading-orbit span:nth-child(1) {
-  top: -2px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.loading-orbit span:nth-child(2) {
-  right: -2px;
-  bottom: 6px;
-  background: #ee8cd9;
-}
-
-.loading-orbit span:nth-child(3) {
-  bottom: 6px;
-  left: -2px;
-  background: #9160df;
-}
+.loading-orbit span { display: none; }
 
 .output-foot {
   display: flex;
@@ -1055,9 +1021,6 @@ textarea:focus-visible,
     position: static;
   }
 
-  .result-frame {
-    aspect-ratio: auto;
-  }
 }
 
 @media (max-width: 620px) {
@@ -1106,7 +1069,6 @@ textarea:focus-visible,
 
   .result-frame {
     min-height: 0;
-    aspect-ratio: auto;
   }
 
   .output-head {
@@ -1154,7 +1116,6 @@ textarea:focus-visible,
   }
 }
 
-/* Model picker */
 .model-control {
   margin-bottom: 0.15rem;
 }
@@ -1176,16 +1137,22 @@ textarea:focus-visible,
   width: 100%;
   min-height: 2.75rem;
   align-items: center;
+  justify-content: space-between;
   gap: 0.55rem;
   padding: 0.55rem 0.85rem;
   border: 1px solid var(--line-strong);
   border-radius: 0.8rem;
-  background: linear-gradient(145deg, rgb(8 7 13 / 90%), rgb(13 10 18 / 95%));
+  background: var(--grad-input);
   color: #f2edf8;
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.model-option {
+  border-color: transparent;
+  background: transparent;
 }
 
 .model-picker-trigger:hover {
@@ -1220,12 +1187,6 @@ textarea:focus-visible,
 
 .model-picker-menu[hidden] {
   display: none;
-}
-
-.model-option {
-  border-color: transparent;
-  background: transparent;
-  justify-content: space-between;
 }
 
 .model-option-tags {
@@ -1294,8 +1255,6 @@ textarea:focus-visible,
   background: rgb(177 145 210 / 6%);
 }
 
-
-/* vLite.js — allow native aspect ratio (vertical + landscape) */
 .v-vlite {
   --vlite-colorPrimary: #a56af0;
   --vlite-controlsColor: #fff;
@@ -1314,7 +1273,6 @@ textarea:focus-visible,
   overflow: hidden;
 }
 
-/* Override vlite default aspect-ratio: 16/9 */
 .v-vlite.v-video {
   aspect-ratio: auto !important;
   width: 100% !important;
@@ -1331,7 +1289,6 @@ textarea:focus-visible,
   background: #050407;
 }
 
-/* Video must keep its intrinsic ratio and never crop */
 .v-vlite video.v-media,
 .v-vlite .v-media {
   position: relative !important;
@@ -1345,7 +1302,6 @@ textarea:focus-visible,
   background: #050407;
 }
 
-/* Keep controls over the video without forcing landscape box */
 .v-vlite.v-video .v-controlBar {
   position: absolute;
   left: 0;
@@ -1360,7 +1316,6 @@ textarea:focus-visible,
 .v-vlite .v-bigPlay {
   z-index: 2;
 }
-
 
 @media (max-width: 500px) {
   .v-vlite,
