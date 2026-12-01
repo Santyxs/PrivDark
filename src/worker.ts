@@ -1207,6 +1207,16 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
       suffix
     );
   }
+  // ZeroGPU a veces reporta el límite de cuota como un 404 genérico en el stream SSE.
+  if (isNotFound && /generar el vídeo|iniciar la generación/i.test(action)) {
+    return (
+      "No se ha podido generar el vídeo. Lo más habitual es haber agotado la cuota gratuita de ZeroGPU de Hugging Face " +
+      "(aunque el Space a veces lo reporta como 404). " +
+      "Comprueba tu límite en https://huggingface.co/settings/billing o autentica con un HF_TOKEN con más cuota. " +
+      "También puede deberse a un fallo temporal del Space. PrivDark no ha repetido la generación." +
+      suffix
+    );
+  }
   if (isNotFound) {
     return (
       `No se ha encontrado el endpoint o recurso necesario en Hugging Face al ${action}. ` +
@@ -1218,8 +1228,9 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   }
   if (status === 429 || isQuotaError(cleanDetail)) {
     return (
-      "Hugging Face ha alcanzado el límite de uso de GPU o la cuota temporal de este Space. " +
-      "No se ha repetido la generación para evitar consumir más cuota. Espera a que se restablezca el límite." +
+      "Has agotado el límite de uso de GPU (ZeroGPU) de Hugging Face. " +
+      "Espera a que se renueve la cuota o usa una cuenta/token con más límite. " +
+      "PrivDark no ha repetido la generación para no consumir más cuota." +
       suffix
     );
   }
@@ -1261,7 +1272,7 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
 }
 
 function isQuotaError(value: string): boolean {
-  return /(?:quota|daily\s+limit|24\s*(?:h|hours?)|24-hour|rate.?limit|too many requests|zero.?gpu|gpu\s*(?:time|quota|limit)|compute\s*(?:time|quota)|exceeded.{0,40}(?:limit|quota)|limit.{0,40}(?:exceeded|quota|hours?))/i.test(value);
+  return /(?:quota|daily\s+limit|24\s*(?:h|hours?)|24-hour|rate.?limit|too many requests|zero.?gpu|zerogpu|gpu\s*(?:time|quota|limit|runs)|compute\s*(?:time|quota)|exceeded.{0,40}(?:limit|quota|runs)|limit.{0,40}(?:exceeded|quota|hours?|runs)|runs?\s+limit)/i.test(value);
 }
 
 function clientStatus(upstreamStatus: number): number {
