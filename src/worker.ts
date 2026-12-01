@@ -309,14 +309,6 @@ const VIDEO_MODELS: Record<string, VideoModel> = {
       "traderharikrishna/Wan_2.2_I2V_14B_Custom_Lora",
     ],
   },
-  svd: {
-    label: "SVD",
-    spaces: [
-      "mediasynthesismuseum/stable-video-diffusion",
-      "wangfuyun/AnimateLCM-SVD",
-      "xi0v/Stable-Video-Diffusion-Img2Vid",
-    ],
-  },
   cogvideox: {
     label: "CogVideoX-5B",
     spaces: ["zai-org/CogVideoX-5B-Space"],
