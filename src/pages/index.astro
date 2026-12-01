@@ -67,20 +67,21 @@ const baseUrl = import.meta.env.BASE_URL;
             </select>
             <div class="model-picker" data-model-picker>
               <button type="button" class="model-picker-trigger" data-model-trigger aria-expanded="false" aria-haspopup="listbox">
-                <span data-model-current>Wan 2.2</span><span class="model-badge" data-model-badge>SIN AUDIO</span><span class="model-chevron" aria-hidden="true">⌄</span>
+                <span data-model-current>Wan 2.2</span><span class="model-badge" data-model-badge>SIN AUDIO</span><span class="model-nsfw-tag high" data-model-nsfw>NSFW</span><span class="model-chevron" aria-hidden="true">⌄</span>
               </button>
               <div class="model-picker-menu" data-model-menu role="listbox" aria-label="Seleccionar modelo" hidden>
-                                <button type="button" class="model-option selected" data-model-option="wan22" role="option" aria-selected="true"><span>Wan 2.2</span><span class="model-badge">SIN AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="ltx23" role="option" aria-selected="false"><span>LTX-2.3</span><span class="model-badge audio">CON AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="wan22i2v" role="option" aria-selected="false"><span>Wan 2.2 I2V</span><span class="model-badge">SIN AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="svd" role="option" aria-selected="false"><span>SVD</span><span class="model-badge">SIN AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="cogvideox" role="option" aria-selected="false"><span>CogVideoX-5B</span><span class="model-badge">SIN AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="hunyuan15" role="option" aria-selected="false"><span>HunyuanVideo 1.5</span><span class="model-badge">SIN AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="minimaxh3" role="option" aria-selected="false"><span>MiniMax H3</span><span class="model-badge audio">CON AUDIO</span></button>
-                <button type="button" class="model-option" data-model-option="minimaxh3turbo" role="option" aria-selected="false"><span>MiniMax H3 Turbo</span><span class="model-badge">SIN AUDIO</span></button>
+                <button type="button" class="model-option selected" data-model-option="wan22" role="option" aria-selected="true"><span>Wan 2.2</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag high">NSFW</span></span></button>
+                <button type="button" class="model-option" data-model-option="ltx23" role="option" aria-selected="false"><span>LTX-2.3</span><span class="model-option-tags"><span class="model-badge audio">CON AUDIO</span><span class="model-nsfw-tag medium">NSFW</span></span></button>
+                <button type="button" class="model-option" data-model-option="wan22i2v" role="option" aria-selected="false"><span>Wan 2.2 I2V</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag unknown">SIN DATOS</span></span></button>
+                <button type="button" class="model-option" data-model-option="svd" role="option" aria-selected="false"><span>SVD</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag unknown">SIN DATOS</span></span></button>
+                <button type="button" class="model-option" data-model-option="cogvideox" role="option" aria-selected="false"><span>CogVideoX-5B</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag unknown">SIN DATOS</span></span></button>
+                <button type="button" class="model-option" data-model-option="hunyuan15" role="option" aria-selected="false"><span>HunyuanVideo 1.5</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag unknown">SIN DATOS</span></span></button>
+                <button type="button" class="model-option" data-model-option="minimaxh3" role="option" aria-selected="false"><span>MiniMax H3</span><span class="model-option-tags"><span class="model-badge audio">CON AUDIO</span><span class="model-nsfw-tag low">NSFW</span></span></button>
+                <button type="button" class="model-option" data-model-option="minimaxh3turbo" role="option" aria-selected="false"><span>MiniMax H3 Turbo</span><span class="model-option-tags"><span class="model-badge">SIN AUDIO</span><span class="model-nsfw-tag unknown">SIN DATOS</span></span></button>
                 <button type="button" class="model-option" data-model-option="test" role="option" aria-selected="false"><span>Test</span><span class="model-badge">PRUEBA</span></button>
               </div>
             </div>
+            <p class="model-safety-note" data-model-safety aria-live="polite">Wan 2.2 es el candidato más prometedor de los modelos revisados; el comportamiento del Space alojado no está verificado.</p>
           </div>
           <div class="section-heading">
             <div class="section-number" aria-hidden="true">01</div>
@@ -135,7 +136,7 @@ const baseUrl = import.meta.env.BASE_URL;
                 <option value="64">64 FPS · RIFE 4×</option>
                 <option value="128">128 FPS · RIFE 8×</option>
               </select>
-              <p class="fps-help">Wan 2.2 genera a 16 FPS. Los valores superiores usan RIFE para interpolar fotogramas.</p>
+              <p class="fps-help" data-fps-help>Wan 2.2 genera a 16 FPS. Los valores superiores usan RIFE para interpolar fotogramas.</p>
             </div>
             <p class="help-text"><span aria-hidden="true">ⓘ</span> Más duración, pasos o interpolación requieren más procesamiento y tiempo de espera.</p>
           </div>
@@ -187,6 +188,12 @@ const baseUrl = import.meta.env.BASE_URL;
           <div class="output-foot">
             <p data-output-meta>MP4 · 5.0 s</p>
             <a data-download class="btn-ghost" href="#" download="privdark.mp4">Descargar MP4</a>
+            <div class="mobile-volume-control" data-mobile-volume-control hidden>
+              <label for="mobile-volume">Volumen</label>
+              <input id="mobile-volume" data-mobile-volume type="range" min="0" max="1" step="0.01" value="1" aria-label="Volumen del vídeo">
+              <output data-mobile-volume-value for="mobile-volume">100%</output>
+              <p data-mobile-volume-note hidden>Este navegador no permite ajustar el volumen desde la página. Utiliza los botones de volumen del móvil.</p>
+            </div>
           </div>
 
           <div data-history-wrap class="history-wrap">

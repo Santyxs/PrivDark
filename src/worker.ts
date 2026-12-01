@@ -25,6 +25,7 @@ const DEFAULT_STEPS = 3;
 const MIN_STEPS = 2;
 const MAX_STEPS = 12;
 const DEFAULT_WAN22_FPS = 16;
+const WAN22_SAFE_MODE = false;
 const WAN22_ALLOWED_FPS = new Set([16, 32, 64, 128]);
 
 const RETRY_ATTEMPTS = 3;
@@ -112,6 +113,13 @@ class HuggingFaceError extends Error {
   }
 }
 
+class SpaceUnavailableError extends Error {
+  constructor(readonly spaceId: string, message: string) {
+    super(message);
+    this.name = "SpaceUnavailableError";
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -181,24 +189,80 @@ async function handleGenerate(request: Request, env: Env, signal: AbortSignal): 
 
   if (modelId === "wan22") {
     const frameMultiplier = parseWan22Fps(params.fps);
-    const spaceBase = getSpaceBase(env);
-    const functionName = env.HF_FN_NAME?.trim();
-    if (!functionName) throw new Error("Falta configurar HF_FN_NAME en el Worker.");
-    const gradio = await fetchGradioContext(spaceBase, functionName, env, signal);
-    const sessionHash = crypto.randomUUID();
-    const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
-    throwIfAborted(signal);
-    const eventId = await submitJob(imagePath, image.name, prompt, steps, duration, frameMultiplier, spaceBase, functionName, sessionHash, env);
-    if (signal.aborted) {
-      await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env);
-      throw createAbortError();
+    const primarySpaceId = configuredSpaceId(env);
+    try {
+      let spaceBase: string;
+      try {
+        spaceBase = getSpaceBase(env);
+      } catch (error) {
+        throw new SpaceUnavailableError(primarySpaceId, error instanceof Error ? error.message : "La URL del Space principal no está configurada correctamente.");
+      }
+      const functionName = env.HF_FN_NAME?.trim();
+      if (!functionName) throw new SpaceUnavailableError(primarySpaceId, "Falta configurar HF_FN_NAME para el Space principal.");
+
+      let gradio: GradioContext;
+      try {
+        gradio = await fetchGradioContext(spaceBase, functionName, env, signal);
+      } catch (error) {
+        throwIfAborted(signal);
+        throw new SpaceUnavailableError(primarySpaceId, error instanceof Error ? error.message : "No se pudo consultar la API del Space principal.");
+      }
+
+      const sessionHash = crypto.randomUUID();
+      let imagePath: string;
+      try {
+        imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
+      } catch (error) {
+        throwIfAborted(signal);
+        throw new SpaceUnavailableError(primarySpaceId, error instanceof Error ? error.message : "No se pudo subir la imagen al Space principal.");
+      }
+
+      throwIfAborted(signal);
+      let eventId: string;
+      try {
+        eventId = await submitJob(imagePath, image.name, prompt, steps, duration, frameMultiplier, spaceBase, functionName, sessionHash, env);
+      } catch (error) {
+        throwIfAborted(signal);
+        if (error instanceof HuggingFaceError && [401, 403, 404, 429, 503].includes(error.statusCode)) {
+          throw new SpaceUnavailableError(primarySpaceId, error.message);
+        }
+        throw error;
+      }
+
+      if (signal.aborted) {
+        await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, eventId, env);
+        throw createAbortError();
+      }
+      // Once the primary Space has accepted the job, never submit it elsewhere:
+      // doing so could create a duplicate video and consume GPU quota twice.
+      return withSpaceHeader(
+        await streamJobResult(spaceBase, functionName, eventId, gradio, sessionHash, env, signal),
+        primarySpaceId,
+      );
+    } catch (error) {
+      throwIfAborted(signal);
+      if (!(error instanceof SpaceUnavailableError)) throw error;
+      const fallbackModel: VideoModel = { label: "Wan 2.2", spaces: VIDEO_MODELS.wan22i2v.spaces };
+      try {
+        // FPS is deliberately left at the fallback Space's native setting.
+        return await generateWithDynamicSpace(image, prompt, steps, duration, null, fallbackModel, env, signal);
+      } catch (fallbackError) {
+        throwIfAborted(signal);
+        if (fallbackError instanceof HuggingFaceError) {
+          throw new HuggingFaceError(
+            `El Space principal de Wan 2.2 (${primarySpaceId}) no está disponible y tampoco se ha encontrado un Space de respaldo compatible.\nPrincipal: ${error.message}\nRespaldos: ${fallbackError.message}`,
+            fallbackError.statusCode,
+          );
+        }
+        throw fallbackError;
+      }
     }
-    return streamJobResult(spaceBase, functionName, eventId, gradio, sessionHash, env, signal);
   }
 
   const selectedModel = VIDEO_MODELS[modelId];
   if (!selectedModel) return jsonResponse({ error: "Modelo de vídeo desconocido." }, 400);
-  return generateWithDynamicSpace(image, prompt, steps, duration, selectedModel, env, signal);
+  const requestedFps = parseDynamicFps(params.fps);
+  return generateWithDynamicSpace(image, prompt, steps, duration, requestedFps, selectedModel, env, signal);
 }
 
 function parseWan22Fps(value: unknown): number {
@@ -210,42 +274,137 @@ function parseWan22Fps(value: unknown): number {
   return fps;
 }
 
-const VIDEO_MODELS: Record<string, { readonly label: string; readonly space: string }> = {
-  ltx23: { label: "LTX-2.3", space: "Lightricks/LTX-2-3" },
-  wan22i2v: { label: "Wan 2.2 I2V", space: "JCisHERE/wan2-2-i2v-v3" },
-  svd: { label: "SVD", space: "mediasynthesismuseum/stable-video-diffusion" },
-  cogvideox: { label: "CogVideoX-5B", space: "zai-org/CogVideoX-5B-Space" },
-  hunyuan15: { label: "HunyuanVideo 1.5", space: "multimodalart/Hunyuan-Video-1-5" },
-  minimaxh3: { label: "MiniMax H3", space: "multimodalart/minimax-h3" },
-  minimaxh3turbo: { label: "MiniMax H3 Turbo", space: "akhaliq/MiniMax-H3-Turbo-Lora" },
+function parseDynamicFps(value: unknown): number | null {
+  if (value === undefined || value === null || value === "" || value === "auto") return null;
+  const fps = Number(value);
+  if (!Number.isInteger(fps) || fps < 1 || fps > 240) {
+    throw new HuggingFaceError("Selecciona un FPS válido entre 1 y 240, o utiliza Automático.", 400);
+  }
+  return fps;
+}
+
+interface VideoModel {
+  readonly label: string;
+  readonly spaces: readonly string[];
+}
+
+// Spaces are ordered by preference. Alternatives are only listed when they
+// run the same model family and expose an image-to-video Gradio workflow.
+// Each Space's live API is discovered before use; incompatible APIs are skipped.
+const VIDEO_MODELS: Record<string, VideoModel> = {
+  ltx23: {
+    label: "LTX-2.3",
+    spaces: [
+      "Lightricks/LTX-2-3",
+      "asifn269h/ltx-2-3-demo",
+      "techfreakworm/LTX2.3-Studio",
+      "ZeroCollabs/LTX-2.3-turbo",
+    ],
+  },
+  wan22i2v: {
+    label: "Wan 2.2 I2V",
+    spaces: [
+      "JCisHERE/wan2-2-i2v-v3",
+      "zerogpu-aoti/wan2-2-fp8da-aoti-faster",
+      "r3gm/wan2-2-fp8da-aoti-preview",
+      "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom",
+      "traderharikrishna/Wan_2.2_I2V_14B_Custom_Lora",
+    ],
+  },
+  svd: {
+    label: "SVD",
+    spaces: [
+      "mediasynthesismuseum/stable-video-diffusion",
+      "wangfuyun/AnimateLCM-SVD",
+      "xi0v/Stable-Video-Diffusion-Img2Vid",
+    ],
+  },
+  cogvideox: {
+    label: "CogVideoX-5B",
+    spaces: ["zai-org/CogVideoX-5B-Space"],
+  },
+  hunyuan15: {
+    label: "HunyuanVideo 1.5",
+    spaces: ["multimodalart/Hunyuan-Video-1-5"],
+  },
+  minimaxh3: {
+    label: "MiniMax H3",
+    spaces: ["multimodalart/minimax-h3"],
+  },
+  minimaxh3turbo: {
+    label: "MiniMax H3 Turbo",
+    spaces: ["akhaliq/MiniMax-H3-Turbo-Lora"],
+  },
 };
 
 async function generateWithDynamicSpace(
-  image: File, prompt: string, steps: number, duration: number,
-  model: { readonly label: string; readonly space: string }, env: Env, signal: AbortSignal,
+  image: File, prompt: string, steps: number, duration: number, requestedFps: number | null,
+  model: VideoModel, env: Env, signal: AbortSignal,
 ): Promise<Response> {
-  const spaceBase = spaceUrl(model.space);
+  const failures: string[] = [];
+
+  for (const spaceId of model.spaces) {
+    throwIfAborted(signal);
+    try {
+      return await generateWithSingleSpace(
+        image, prompt, steps, duration, requestedFps, model.label, spaceId, env, signal,
+      );
+    } catch (error) {
+      throwIfAborted(signal);
+      if (!(error instanceof SpaceUnavailableError)) throw error;
+      failures.push(`${spaceId}: ${error.message}`);
+    }
+  }
+
+  const attempted = model.spaces.length;
+  const details = failures.map((failure) => `• ${failure}`).join("\n");
+  throw new HuggingFaceError(
+    `No hay ningún Space compatible disponible para ${model.label}. Se han comprobado ${attempted} Space(s) sin iniciar una generación.\n${details}`,
+    503,
+  );
+}
+
+async function generateWithSingleSpace(
+  image: File, prompt: string, steps: number, duration: number, requestedFps: number | null,
+  modelLabel: string, spaceId: string, env: Env, signal: AbortSignal,
+): Promise<Response> {
+  const spaceBase = spaceUrl(spaceId);
   let apiInfo: Record<string, unknown>;
   try {
     apiInfo = await fetchSpaceApiInfo(spaceBase, env, signal);
   } catch (error) {
     throwIfAborted(signal);
-    apiInfo = knownSpaceApiFallback(model.space);
-    if (!Object.keys(apiInfo).length) throw error;
+    throw new SpaceUnavailableError(spaceId, error instanceof Error ? error.message : "No se pudo consultar la API del Space.");
   }
-  const detectedEndpoint = chooseVideoEndpoint(apiInfo);
-  const endpoint = detectedEndpoint;
-  if (!endpoint) throw new HuggingFaceError(`${model.label}: no se encontró un endpoint de generación de vídeo.`);
+
+  const endpoint = chooseVideoEndpoint(apiInfo);
+  if (!endpoint || endpoint.imageIndex < 0) {
+    throw new SpaceUnavailableError(spaceId, "No expone un endpoint de imagen a vídeo que acepte la imagen de referencia.");
+  }
+
+  const fpsParameter = endpoint.parameters.find((parameter) => /fps|frame.?rate/.test(parameterName(parameter).toLowerCase()));
+  if (requestedFps !== null && !fpsParameter) {
+    throw new SpaceUnavailableError(spaceId, "No permite configurar los FPS solicitados.");
+  }
+
   const gradio = await fetchGradioContext(spaceBase, endpoint.apiName, env, signal);
   const sessionHash = crypto.randomUUID();
   let imageData: Record<string, unknown> | null = null;
   if (endpoint.imageIndex >= 0) {
-    const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
-    imageData = createGradioFileData(imagePath, image.name, image.size, image.type, spaceBase);
+    try {
+      const imagePath = await uploadImageToSpace(image, spaceBase, env, signal);
+      imageData = createGradioFileData(imagePath, image.name, image.size, image.type, spaceBase);
+    } catch (error) {
+      throwIfAborted(signal);
+      throw new SpaceUnavailableError(spaceId, error instanceof Error ? error.message : "No se pudo subir la imagen.");
+    }
   }
+
   throwIfAborted(signal);
   const data = endpoint.parameters.map((parameter, index) =>
-    index === endpoint.imageIndex && imageData ? imageData : mapParameterValue(parameter, prompt, steps, duration));
+    index === endpoint.imageIndex && imageData
+      ? imageData
+      : mapParameterValue(parameter, prompt, steps, duration, requestedFps));
 
   const apiName = endpoint.apiName.replace(/^\/+/, "");
   const submitResponse = await fetch(`${spaceBase}/gradio_api/call/${encodeURIComponent(apiName)}`, {
@@ -253,6 +412,7 @@ async function generateWithDynamicSpace(
     headers: hfHeaders(env, { "Content-Type": "application/json" }),
     body: JSON.stringify({ data, session_hash: sessionHash }),
   });
+
   if (submitResponse.status === 404) {
     const legacyResponse = await fetch(`${spaceBase}/run/${encodeURIComponent(apiName)}`, {
       method: "POST",
@@ -263,29 +423,51 @@ async function generateWithDynamicSpace(
     if (legacyResponse.ok) {
       const legacyPayload: unknown = await legacyResponse.json().catch(() => null);
       if (isRecord(legacyPayload) && Array.isArray(legacyPayload.data)) {
-        return responseFromLegacyGradioResult(legacyPayload.data, spaceBase);
+        return withSpaceHeader(responseFromLegacyGradioResult(legacyPayload.data, spaceBase), spaceId);
       }
-      throw new HuggingFaceError(`${model.label}: Gradio antiguo devolvió una respuesta inesperada.`);
+      throw new HuggingFaceError(`${modelLabel}: Gradio antiguo devolvió una respuesta inesperada.`);
     }
     const detail = await readResponseDetail(legacyResponse);
-    throw new HuggingFaceError(buildHuggingFaceError(`iniciar ${model.label}`, detail, legacyResponse.status), clientStatus(legacyResponse.status));
+    if (isSpaceFailoverStatus(legacyResponse.status)) {
+      throw new SpaceUnavailableError(spaceId, buildHuggingFaceError(`iniciar ${modelLabel}`, detail, legacyResponse.status));
+    }
+    throw new HuggingFaceError(buildHuggingFaceError(`iniciar ${modelLabel}`, detail, legacyResponse.status), clientStatus(legacyResponse.status));
   }
+
   if (!submitResponse.ok) {
     const detail = await readResponseDetail(submitResponse);
     if (/join the queue|queue\/join|does not accept direct http post/i.test(detail)) {
-      throw new HuggingFaceError(`${model.label}: este Space requiere el protocolo WebSocket de cola de Gradio y no admite la llamada HTTP directa que usa PrivDark.`, 502);
+      throw new SpaceUnavailableError(spaceId, `${modelLabel}: este Space requiere un protocolo de cola que PrivDark no admite.`);
     }
-    throw new HuggingFaceError(buildHuggingFaceError(`iniciar ${model.label}`, detail, submitResponse.status), clientStatus(submitResponse.status));
+    if (isSpaceFailoverStatus(submitResponse.status)) {
+      throw new SpaceUnavailableError(spaceId, buildHuggingFaceError(`iniciar ${modelLabel}`, detail, submitResponse.status));
+    }
+    throw new HuggingFaceError(buildHuggingFaceError(`iniciar ${modelLabel}`, detail, submitResponse.status), clientStatus(submitResponse.status));
   }
+
   const payload: unknown = await submitResponse.json().catch(() => null);
   if (!isRecord(payload) || typeof payload.event_id !== "string" || !payload.event_id) {
-    throw new HuggingFaceError(`${model.label}: Gradio no devolvió un identificador de trabajo. No se ha repetido la petición.`);
+    // The request may already have reached the GPU. Never send it to another Space.
+    throw new HuggingFaceError(`${modelLabel}: Gradio no devolvió un identificador de trabajo. No se ha repetido la petición.`);
   }
   if (signal.aborted) {
     await cancelGradioJob(spaceBase, gradio.apiPrefix, gradio.fnIndex, sessionHash, payload.event_id, env);
     throw createAbortError();
   }
-  return streamJobResult(spaceBase, apiName, payload.event_id, gradio, sessionHash, env, signal);
+  return withSpaceHeader(
+    await streamJobResult(spaceBase, apiName, payload.event_id, gradio, sessionHash, env, signal),
+    spaceId,
+  );
+}
+
+function withSpaceHeader(response: Response, spaceId: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set("X-PrivDark-Space", spaceId);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function isSpaceFailoverStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 404 || status === 429 || status === 503;
 }
 
 interface GradioParameter {
@@ -524,17 +706,21 @@ function isImageParameter(parameter: GradioParameter): boolean {
   const type = parameterType(parameter).toLowerCase();
   return /image|img|photo|frame|picture/.test(name) || /image|file/.test(type);
 }
-function mapParameterValue(parameter: GradioParameter, prompt: string, steps: number, duration: number): unknown {
+function mapParameterValue(parameter: GradioParameter, prompt: string, steps: number, duration: number, requestedFps: number | null): unknown {
   const name = parameterName(parameter).toLowerCase();
   const type = parameterType(parameter).toLowerCase();
   const defaultValue = parameterDefault(parameter);
+  // Only disable an explicitly exposed content-safety toggle. Never invent API
+  // parameters, and never override the Space's separate NCII protections.
+  if (/^(?:safety.?filter|nsfw.?filter)(?:\s|$)/.test(name.trim())) return false;
   if (/negative.?prompt/.test(name)) return DEFAULT_NEGATIVE_PROMPT;
   if (/prompt|description|instruction|text/.test(name)) return prompt;
   if (/base.?model/.test(name)) return defaultValue ?? firstChoice(parameter) ?? "Realistic";
   if (/motion/.test(name)) return defaultValue ?? firstChoice(parameter) ?? "";
   if (/duration|seconds|length|video.?length/.test(name)) return Math.max(duration, 2);
-  if (/frames|num_frames|frame_count/.test(name)) return Math.max(9, Math.round(duration * 8) + 1);
+  if (/frames|num_frames|frame_count/.test(name)) return Math.max(2, Math.round(duration * (requestedFps ?? 8)) + 1);
   if (/fps|frame.?rate/.test(name)) {
+    if (requestedFps !== null) return mapRequestedFps(parameter, requestedFps);
     if (typeof defaultValue === "number" && Number.isFinite(defaultValue) && defaultValue > 0) return defaultValue;
     return firstChoice(parameter) ?? 8;
   }
@@ -544,12 +730,63 @@ function mapParameterValue(parameter: GradioParameter, prompt: string, steps: nu
   if (/height/.test(name)) return typeof defaultValue === "number" ? defaultValue : 576;
   if (/width/.test(name)) return typeof defaultValue === "number" ? defaultValue : 1024;
   if (/resolution|size/.test(name)) return typeof defaultValue === "string" ? defaultValue : firstChoice(parameter) ?? "480p";
+  // If a Space explicitly exposes a bitrate control, request its highest
+  // supported value. Spaces without such a parameter keep their own encoder
+  // defaults; never inject an undocumented argument into their API.
+  if (/video.?bitrate|bitrate/.test(name)) return maximumSupportedValue(parameter);
   if (/random/.test(name)) return false;
   if (/bool|checkbox/.test(type)) return typeof defaultValue === "boolean" ? defaultValue : false;
   if (/number|slider|integer|float/.test(type)) return typeof defaultValue === "number" ? defaultValue : 0;
   if (typeof defaultValue !== "undefined") return defaultValue;
   return firstChoice(parameter);
 }
+
+
+function mapRequestedFps(parameter: GradioParameter, requestedFps: number): unknown {
+  const schema = isRecord(parameter.parameter_type) ? parameter.parameter_type : {};
+  const choices = Array.isArray(schema.choices) ? schema.choices : [];
+  if (choices.length) {
+    const numericChoices = choices
+      .map((choice) => ({ choice, numeric: typeof choice === "number" ? choice : Number(String(choice).match(/\d+(?:\.\d+)?/)?.[0]) }))
+      .filter((entry) => Number.isFinite(entry.numeric));
+    if (numericChoices.length) {
+      numericChoices.sort((a, b) => Math.abs(a.numeric - requestedFps) - Math.abs(b.numeric - requestedFps));
+      return numericChoices[0].choice;
+    }
+    throw new HuggingFaceError("El Space expone FPS, pero sus opciones no son valores numéricos reconocibles.", 400);
+  }
+
+  const minimum = typeof schema.minimum === "number" ? schema.minimum : typeof schema.min === "number" ? schema.min : undefined;
+  const maximum = typeof schema.maximum === "number" ? schema.maximum : typeof schema.max === "number" ? schema.max : undefined;
+  const step = typeof schema.step === "number" && schema.step > 0 ? schema.step : 1;
+  let value = requestedFps;
+  if (typeof minimum === "number") value = Math.max(minimum, value);
+  if (typeof maximum === "number") value = Math.min(maximum, value);
+  if (typeof minimum === "number") value = minimum + Math.round((value - minimum) / step) * step;
+  return Number(value.toFixed(3));
+}
+
+function maximumSupportedValue(parameter: GradioParameter): unknown {
+  const schema = isRecord(parameter.parameter_type) ? parameter.parameter_type : {};
+  const choices = Array.isArray(schema.choices) ? schema.choices : [];
+  if (choices.length) {
+    const numericChoices = choices
+      .map((choice) => ({ choice, numeric: typeof choice === "number" ? choice : Number(String(choice).match(/-?\d+(?:\.\d+)?/)?.[0]) }))
+      .filter((entry) => Number.isFinite(entry.numeric));
+    if (numericChoices.length) {
+      numericChoices.sort((a, b) => b.numeric - a.numeric);
+      return numericChoices[0].choice;
+    }
+    return choices[choices.length - 1];
+  }
+
+  if (typeof schema.maximum === "number" && Number.isFinite(schema.maximum)) return schema.maximum;
+  if (typeof schema.max === "number" && Number.isFinite(schema.max)) return schema.max;
+  // Without an advertised upper bound, the Space's own default is safer than
+  // guessing a value that its backend may reject.
+  return parameterDefault(parameter);
+}
+
 function parameterDefault(parameter: GradioParameter): unknown {
   if (typeof parameter.default !== "undefined") return parameter.default;
   const schema = parameter.parameter_type;
@@ -615,6 +852,17 @@ async function streamJobResult(
     status: 200,
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-Content-Type-Options": "nosniff" },
   });
+}
+
+function configuredSpaceId(env: Env): string {
+  const raw = env.HF_SPACE_BASE?.trim();
+  if (!raw) return "Space principal configurado en HF_SPACE_BASE";
+  try {
+    const url = new URL(raw);
+    return url.hostname.replace(/\.hf\.space$/i, "");
+  } catch {
+    return raw;
+  }
 }
 
 function getSpaceBase(env: Env): string {
@@ -705,7 +953,7 @@ async function submitJob(
     "UniPCMultistep",
     3.0,
     frameMultiplier,
-    false,
+    WAN22_SAFE_MODE,
     true,
   ];
 
@@ -950,8 +1198,26 @@ function encodeSseError(message: string): string {
 
 function buildHuggingFaceError(action: string, detail = "", status?: number): string {
   const cleanDetail = truncateDetail(detail);
-  const suffix = cleanDetail ? ` Detalle de Hugging Face: ${cleanDetail}` : "";
+  const suffix = cleanDetail ? ` Detalle técnico: ${cleanDetail}` : "";
+  const isNotFound = status === 404 || /(?:^|\D)404(?:\D|$)|\bnot found\b/i.test(cleanDetail);
 
+  if (isNotFound && /recibir el vídeo/i.test(action)) {
+    return (
+      "Hugging Face ha encontrado la generación, pero el archivo de vídeo ya no está disponible. " +
+      "El enlace temporal puede haber caducado o el Space puede haber eliminado el archivo. " +
+      "Vuelve a generar el vídeo. Si ocurre repetidamente, revisa la salida del Space." +
+      suffix
+    );
+  }
+  if (isNotFound) {
+    return (
+      `No se ha encontrado el endpoint o recurso necesario en Hugging Face al ${action}. ` +
+      "Es posible que la dirección del Space sea incorrecta, que el Space haya cambiado su API " +
+      "o que el endpoint de generación ya no exista. Comprueba el Space y su API antes de volver a intentarlo. " +
+      "PrivDark no ha enviado una segunda generación automáticamente." +
+      suffix
+    );
+  }
   if (status === 429 || isQuotaError(cleanDetail)) {
     return (
       "Hugging Face ha alcanzado el límite de uso de GPU o la cuota temporal de este Space. " +
@@ -961,7 +1227,29 @@ function buildHuggingFaceError(action: string, detail = "", status?: number): st
   }
   if (status === 401 || status === 403) {
     return (
-      `Hugging Face no ha autorizado la operación al ${action}. Comprueba que el Space sea público y que HF_TOKEN, si lo utilizas, sea válido.` +
+      `Hugging Face ha rechazado el acceso al ${action}. El Space puede ser privado, requerir autorización o tener un HF_TOKEN incorrecto o caducado. ` +
+      "Comprueba los permisos del Space y el token configurado." +
+      suffix
+    );
+  }
+  if (status === 503) {
+    return (
+      `El Space de Hugging Face no está disponible ahora mismo al ${action}. Puede estar iniciándose, ocupado o temporalmente fuera de servicio. ` +
+      "Espera un poco y vuelve a intentarlo; PrivDark no ha duplicado la generación." +
+      suffix
+    );
+  }
+  if (status === 504 || /(?:gateway )?timeout|timed out|deadline exceeded/i.test(cleanDetail)) {
+    return (
+      `Hugging Face ha tardado demasiado en responder al ${action}. La conexión ha agotado el tiempo de espera; esto no confirma que la generación haya fallado en el Space. ` +
+      "Comprueba el estado del Space antes de volver a enviar el trabajo." +
+      suffix
+    );
+  }
+  if (status === 500 || status === 502) {
+    return (
+      `Hugging Face ha devuelto un error interno al ${action}. Puede tratarse de un fallo temporal del Space o de un error durante la ejecución del modelo. ` +
+      "Espera y vuelve a intentarlo; si persiste, revisa los registros del Space." +
       suffix
     );
   }
@@ -1001,6 +1289,7 @@ function withCors(response: Response, origin: string, env: Env): Response {
   }
   headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
+  headers.set("Access-Control-Expose-Headers", "X-PrivDark-Space");
   headers.set("Access-Control-Max-Age", "86400");
 
   return new Response(response.body, {

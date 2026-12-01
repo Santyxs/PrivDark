@@ -40,10 +40,13 @@ const modelTrigger = q<HTMLButtonElement>("[data-model-trigger]");
 const modelMenu = q<HTMLElement>("[data-model-menu]");
 const modelCurrent = q<HTMLElement>("[data-model-current]");
 const modelBadge = q<HTMLElement>("[data-model-badge]");
+const modelNsfwBadge = q<HTMLElement>("[data-model-nsfw]");
+const modelSafetyNote = q<HTMLElement>("[data-model-safety]");
 const modelOptions = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-model-option]"));
 const fpsControl = q<HTMLElement>("[data-fps-control]");
 const fpsInput = q<HTMLSelectElement>("[data-fps]");
 const fpsValue = q<HTMLElement>("[data-fps-value]");
+const fpsHelp = q<HTMLElement>("[data-fps-help]");
 
 const modelNames: Record<string, string> = {
   wan22: "Wan 2.2",
@@ -60,12 +63,66 @@ const modelNames: Record<string, string> = {
 function syncModelPicker(): void {
   const audio = modelInput.value === "ltx23" || modelInput.value === "minimaxh3";
   const isTest = modelInput.value === "test";
-  const supportsRifeFps = modelInput.value === "wan22";
+  const supportsFpsControl = modelInput.value !== "test";
+  const isWan22 = modelInput.value === "wan22";
 
-  fpsControl.hidden = !supportsRifeFps;
+  fpsControl.hidden = !supportsFpsControl;
+  if (isWan22) {
+    fpsInput.innerHTML = `
+      <option value="16">16 FPS · Nativos</option>
+      <option value="32">32 FPS · RIFE 2×</option>
+      <option value="64">64 FPS · RIFE 4×</option>
+      <option value="128">128 FPS · RIFE 8×</option>`;
+    if (!["16", "32", "64", "128"].includes(fpsInput.value)) fpsInput.value = "16";
+    fpsHelp.textContent = "Wan 2.2 genera a 16 FPS. Los valores superiores usan RIFE para interpolar fotogramas.";
+  } else {
+    fpsInput.innerHTML = `
+      <option value="auto">Automático · FPS nativos</option>
+      <option value="8">8 FPS</option>
+      <option value="12">12 FPS</option>
+      <option value="16">16 FPS</option>
+      <option value="24">24 FPS</option>
+      <option value="30">30 FPS</option>
+      <option value="60">60 FPS</option>`;
+    fpsInput.value = "auto";
+    fpsHelp.textContent = "La selección se aplicará si el Space del modelo admite configurar los FPS. Si no ofrece ese parámetro, se conservará su valor nativo y se indicará el motivo.";
+  }
+  fpsValue.textContent = fpsInput.value === "auto" ? "Automático" : `${fpsInput.value} FPS`;
   modelCurrent.textContent = modelNames[modelInput.value] ?? modelInput.value;
   modelBadge.textContent = isTest ? "PRUEBA" : audio ? "CON AUDIO" : "SIN AUDIO";
   modelBadge.classList.toggle("audio", audio && !isTest);
+
+  const nsfwStatuses: Record<string, { label: string; className: string; note: string }> = {
+    wan22: {
+      label: "NSFW",
+      className: "high",
+      note: "Wan 2.2 es el candidato más prometedor de los modelos revisados: sus pesos base no muestran un filtro de seguridad conocido. El comportamiento del Space alojado no está verificado.",
+    },
+    ltx23: {
+      label: "NSFW",
+      className: "medium",
+      note: "Pruebas externas indican que LTX-2.3 puede admitir escenas adultas moderadas, pero suele atenuar o no reproducir escenas explícitas.",
+    },
+    minimaxh3: {
+      label: "NSFW",
+      className: "low",
+      note: "Su Space incorpora protección NCII para solicitudes de edición con imagen de referencia; PrivDark no intenta desactivarla.",
+    },
+    test: {
+      label: "PRUEBA",
+      className: "unknown",
+      note: "Modelo de prueba local; no representa las capacidades ni los filtros de los modelos externos.",
+    },
+  };
+  const nsfwStatus = nsfwStatuses[modelInput.value] ?? {
+    label: "SIN DATOS",
+    className: "unknown",
+    note: "Compatibilidad NSFW sin verificar. No hay pruebas suficientes para afirmar que el modelo permita o bloquee contenido adulto.",
+  };
+  modelNsfwBadge.textContent = nsfwStatus.label;
+  modelNsfwBadge.className = `model-nsfw-tag ${nsfwStatus.className}`;
+  modelNsfwBadge.hidden = isTest;
+  modelSafetyNote.textContent = nsfwStatus.note;
 
   for (const option of modelOptions) {
     const selected = option.dataset.modelOption === modelInput.value;
@@ -117,6 +174,10 @@ const progressFill = q<HTMLElement>("[data-generation-progress-fill]");
 const resultVideo = q<HTMLVideoElement>("[data-result-video]");
 const resultFrame = q<HTMLElement>(".result-frame");
 const downloadLink = q<HTMLAnchorElement>("[data-download]");
+const mobileVolumeControl = q<HTMLElement>("[data-mobile-volume-control]");
+const mobileVolumeSlider = q<HTMLInputElement>("[data-mobile-volume]");
+const mobileVolumeValue = q<HTMLElement>("[data-mobile-volume-value]");
+const mobileVolumeNote = q<HTMLElement>("[data-mobile-volume-note]");
 
 Vlitejs.registerPlugin("volume-bar", VlitejsVolumeBar);
 
@@ -137,6 +198,34 @@ const player = new Vlitejs(resultVideo, {
 const vliteContainer = q<HTMLElement>(".result-frame .v-vlite");
 const historyWrap = q<HTMLElement>("[data-history-wrap]");
 const historyList = q<HTMLUListElement>("[data-history]");
+
+function syncMobileVolumeControl(): void {
+  const volume = resultVideo.muted ? 0 : resultVideo.volume;
+  mobileVolumeSlider.value = String(volume);
+  mobileVolumeValue.textContent = `${Math.round(volume * 100)}%`;
+}
+
+mobileVolumeSlider.addEventListener("input", () => {
+  const requestedVolume = Number(mobileVolumeSlider.value);
+  resultVideo.volume = requestedVolume;
+  resultVideo.muted = requestedVolume === 0;
+
+  const appliedVolume = resultVideo.muted ? 0 : resultVideo.volume;
+  const volumeWasApplied = Math.abs(appliedVolume - requestedVolume) < 0.02;
+
+  if (!volumeWasApplied) {
+    mobileVolumeNote.hidden = false;
+    mobileVolumeSlider.value = String(appliedVolume);
+    mobileVolumeValue.textContent = `${Math.round(appliedVolume * 100)}%`;
+    return;
+  }
+
+  mobileVolumeNote.hidden = true;
+  syncMobileVolumeControl();
+});
+
+resultVideo.addEventListener("volumechange", syncMobileVolumeControl);
+syncMobileVolumeControl();
 
 let selectedFile: File | null = null;
 let previewUrl: string | null = null;
@@ -224,6 +313,7 @@ function setResultState(state: ResultState): void {
   vliteContainer.classList.toggle("hide", !hasVideo);
   resultFrame.classList.toggle("has-video", hasVideo);
   downloadLink.classList.toggle("show", hasVideo);
+  mobileVolumeControl.hidden = !hasVideo;
 
   emptyResult.hidden = state !== "empty";
   loadingResult.hidden = state !== "loading";
@@ -300,12 +390,15 @@ function formatDuration(value: string): string {
 }
 
 function selectedFpsDescription(): string {
-  const fps = Number(fpsInput.value) || 16;
-  return fps === 16 ? "16 FPS nativos" : `${fps} FPS · RIFE ${fps / 16}×`;
+  if (modelInput.value === "wan22") {
+    const fps = Number(fpsInput.value) || 16;
+    return fps === 16 ? "16 FPS nativos" : `${fps} FPS · RIFE ${fps / 16}×`;
+  }
+  return fpsInput.value === "auto" ? "FPS automáticos" : `${fpsInput.value} FPS solicitados`;
 }
 
 function updateOutputMeta(duration = formatDuration(durationInput.value)): void {
-  const fpsInfo = modelInput.value === "wan22" ? ` · ${selectedFpsDescription()}` : "";
+  const fpsInfo = modelInput.value !== "test" ? ` · ${selectedFpsDescription()}` : "";
   outputMeta.textContent = `MP4 · ${duration} s${fpsInfo}`;
 }
 
@@ -668,7 +761,7 @@ stepsInput.addEventListener("input", () => {
 });
 
 fpsInput.addEventListener("change", () => {
-  fpsValue.textContent = `${fpsInput.value} FPS`;
+  fpsValue.textContent = fpsInput.value === "auto" ? "Automático" : `${fpsInput.value} FPS`;
   updateOutputMeta();
 });
 
@@ -833,7 +926,7 @@ generateButton.addEventListener("click", async () => {
 
       form.append("image", selectedFile, selectedFile.name);
 
-      const requestedFps = Number(fpsInput.value) || 16;
+      const requestedFps = modelInput.value === "wan22" ? Number(fpsInput.value) || 16 : fpsInput.value;
       const fpsDescription = selectedFpsDescription();
       form.append("params", JSON.stringify({
         prompt,
@@ -843,9 +936,9 @@ generateButton.addEventListener("click", async () => {
         fps: requestedFps,
       }));
 
-      if (modelInput.value === "wan22") {
-        setStatus(`Enviando a Wan 2.2 · ${fpsDescription}…`);
-        setGenerationProgress(`Generando con Wan 2.2 · salida ${fpsDescription}…`);
+      if (modelInput.value !== "test") {
+        setStatus(`Enviando a ${modelNames[modelInput.value] ?? modelInput.value} · ${fpsDescription}…`);
+        setGenerationProgress(`Generando con ${modelNames[modelInput.value] ?? modelInput.value} · ${fpsDescription}…`);
       }
 
       const response = await fetch(generateUrl, {
@@ -862,8 +955,10 @@ generateButton.addEventListener("click", async () => {
 
       setGenerationProgress("Conectando con Hugging Face y esperando estado del trabajo…");
       url = await readSseStream(response.body, controller.signal);
-      const generatedFpsInfo = modelInput.value === "wan22" ? ` · ${selectedFpsDescription()}` : "";
-      setStatus(`Vídeo generado${generatedFpsInfo}. Ya puedes reproducirlo o descargarlo.`, "success");
+      const generatedFpsInfo = modelInput.value !== "test" ? ` · ${selectedFpsDescription()}` : "";
+      const usedSpace = response.headers.get("X-PrivDark-Space");
+      const usedSpaceInfo = usedSpace ? ` · Space: ${usedSpace}` : "";
+      setStatus(`Vídeo generado${generatedFpsInfo}${usedSpaceInfo}. Ya puedes reproducirlo o descargarlo.`, "success");
       updateOutputMeta();
     }
 

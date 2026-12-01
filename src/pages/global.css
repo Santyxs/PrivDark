@@ -1163,6 +1163,13 @@ textarea:focus-visible,
   position: relative;
 }
 
+.model-safety-note {
+  margin: 0.45rem 0 0;
+  color: #8d829a;
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
 .model-picker-trigger,
 .model-option {
   display: flex;
@@ -1221,6 +1228,14 @@ textarea:focus-visible,
   justify-content: space-between;
 }
 
+.model-option-tags {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
 .model-option:hover,
 .model-option.selected {
   background: rgb(164 112 231 / 13%);
@@ -1243,6 +1258,42 @@ textarea:focus-visible,
   border-color: rgb(205 136 255 / 42%);
   background: rgb(168 91 230 / 12%);
 }
+
+.model-nsfw-tag {
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 0.19rem 0.43rem;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  line-height: 1.2;
+}
+
+.model-nsfw-tag.high {
+  color: #8be0a4;
+  border-color: rgb(91 205 125 / 38%);
+  background: rgb(65 180 100 / 12%);
+}
+
+.model-nsfw-tag.medium {
+  color: #f0c77c;
+  border-color: rgb(240 199 124 / 38%);
+  background: rgb(240 174 70 / 12%);
+}
+
+.model-nsfw-tag.low {
+  color: #f0a2a2;
+  border-color: rgb(240 130 130 / 38%);
+  background: rgb(210 80 80 / 12%);
+}
+
+.model-nsfw-tag.unknown {
+  color: #a99db5;
+  border-color: rgb(177 145 210 / 22%);
+  background: rgb(177 145 210 / 6%);
+}
+
 
 /* vLite.js — allow native aspect ratio (vertical + landscape) */
 .v-vlite {
@@ -1315,5 +1366,64 @@ textarea:focus-visible,
   .v-vlite,
   .v-vlite.v-video {
     max-width: 100%;
+  }
+}
+
+
+/* Mobile volume control: a touch-friendly alternative to the desktop hover slider. */
+.mobile-volume-control {
+  display: none;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 3%);
+  color: var(--text);
+}
+
+.mobile-volume-control[hidden],
+.mobile-volume-control [hidden] {
+  display: none !important;
+}
+
+.mobile-volume-control label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.mobile-volume-control input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--brand);
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+.mobile-volume-control output {
+  min-width: 2.8rem;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.mobile-volume-control p {
+  flex: 0 0 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .mobile-volume-control:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
   }
 }
