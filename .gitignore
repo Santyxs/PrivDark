@@ -5,5 +5,3 @@ dist/
 .dev.vars
 .env
 .env.*
-.DS_Store
-*.log
