@@ -202,6 +202,80 @@ let isGenerating = false;
 let activeGenerationController: AbortController | null = null;
 let cancellationRequested = false;
 
+/** Cooldown realista tras agotar cuota ZeroGPU (no inventamos intentos restantes). */
+const QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+const QUOTA_COOLDOWN_KEY = "privdark_quota_cooldown_until";
+let quotaCooldownUntil = 0;
+let quotaCooldownTimer: number | null = null;
+
+function isQuotaLimitMessage(message: string): boolean {
+  return /excedido el l[ií]mite|zero\s*gpu|cuota.*agotad|l[ií]mite de generaci[oó]n/i.test(message);
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function clearQuotaCooldownTimer(): void {
+  if (quotaCooldownTimer !== null) {
+    window.clearInterval(quotaCooldownTimer);
+    quotaCooldownTimer = null;
+  }
+}
+
+function startQuotaCooldown(fromMs = QUOTA_COOLDOWN_MS): void {
+  quotaCooldownUntil = Date.now() + fromMs;
+  try {
+    sessionStorage.setItem(QUOTA_COOLDOWN_KEY, String(quotaCooldownUntil));
+  } catch {
+  }
+  tickQuotaCooldown();
+  clearQuotaCooldownTimer();
+  quotaCooldownTimer = window.setInterval(tickQuotaCooldown, 1000);
+}
+
+function tickQuotaCooldown(): void {
+  const remaining = quotaCooldownUntil - Date.now();
+  if (remaining <= 0) {
+    quotaCooldownUntil = 0;
+    clearQuotaCooldownTimer();
+    try {
+      sessionStorage.removeItem(QUOTA_COOLDOWN_KEY);
+    } catch {
+    }
+    if (!isGenerating) {
+      setStatus("Ya puedes volver a generar.");
+    }
+    updateGenerateButton();
+    return;
+  }
+  setStatus(
+    `Se ha excedido el límite de generación de vídeos. Reintento en ${formatCountdown(remaining)}.`,
+    "error",
+  );
+  updateGenerateButton();
+}
+
+function restoreQuotaCooldown(): void {
+  try {
+    const raw = sessionStorage.getItem(QUOTA_COOLDOWN_KEY);
+    if (!raw) return;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || until <= Date.now()) {
+      sessionStorage.removeItem(QUOTA_COOLDOWN_KEY);
+      return;
+    }
+    quotaCooldownUntil = until;
+    tickQuotaCooldown();
+    clearQuotaCooldownTimer();
+    quotaCooldownTimer = window.setInterval(tickQuotaCooldown, 1000);
+  } catch {
+  }
+}
+
 function setGenerationProgress(message: string, progress?: number | null): void {
   loadingMessage.textContent = message;
   if (typeof progress === "number" && Number.isFinite(progress)) {
@@ -269,7 +343,8 @@ function setStatus(message: string, tone: Tone = "info"): void {
 }
 
 function updateGenerateButton(): void {
-  generateButton.disabled = !(selectedFile && promptInput.value.trim() && !isGenerating);
+  const inCooldown = quotaCooldownUntil > Date.now();
+  generateButton.disabled = !(selectedFile && promptInput.value.trim() && !isGenerating && !inCooldown);
 }
 
 function setResultState(state: ResultState): void {
@@ -853,7 +928,7 @@ cancelGenerationButton.addEventListener("click", () => {
 generateButton.addEventListener("click", async () => {
   const prompt = promptInput.value.trim();
 
-  if (!selectedFile || !prompt || isGenerating) return;
+  if (!selectedFile || !prompt || isGenerating || quotaCooldownUntil > Date.now()) return;
 
   isGenerating = true;
   cancellationRequested = false;
@@ -941,12 +1016,13 @@ generateButton.addEventListener("click", async () => {
     if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       setStatus("Generación cancelada.");
     } else {
-      setStatus(
-        error instanceof Error
-          ? error.message
-          : `Error inesperado: ${String(error)}`,
-        "error",
-      );
+      const message = error instanceof Error
+        ? error.message
+        : `Error inesperado: ${String(error)}`;
+      setStatus(message, "error");
+      if (isQuotaLimitMessage(message)) {
+        startQuotaCooldown();
+      }
     }
 
     setResultState("empty");
@@ -976,4 +1052,5 @@ window.addEventListener("pagehide", (event) => {
 }, { once: true });
 
 setResultState("empty");
+restoreQuotaCooldown();
 updateGenerateButton();
