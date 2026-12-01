@@ -1,12 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 
-/**
- * PrivDark API Worker.
- * Receives an image and prompt, submits one Gradio job and streams its result.
- * Generation (job submission) requests are never retried automatically to protect GPU quota.
- * Read-only and idempotent upstream calls — API discovery, image upload and the result
- * stream — are retried with exponential backoff so transient 5xx responses do not surface as errors to the client.
- */
+/** PrivDark API Worker — image+prompt → Gradio job → SSE stream. */
 
 export interface Env {
   readonly ALLOWED_ORIGINS: string;
@@ -175,8 +169,8 @@ async function handleGenerate(request: Request, env: Env, signal: AbortSignal): 
   const parsedParams = typeof rawParams === "string" ? safeJsonParse(rawParams) : null;
   const params = isRecord(parsedParams) ? parsedParams : {};
   const prompt = typeof params.prompt === "string" ? params.prompt.trim() : "";
-  if (!prompt) return jsonResponse({ error: "Falta el prompt. Describe el movimiento que debe hacer el vídeo." }, 400);
-  if (prompt.length > MAX_PROMPT_LENGTH) return jsonResponse({ error: `El prompt es demasiado largo (máximo ${MAX_PROMPT_LENGTH} caracteres). Acórtalo e inténtalo de nuevo.` }, 400);
+  if (!prompt) return jsonResponse({ error: "Falta el prompt." }, 400);
+  if (prompt.length > MAX_PROMPT_LENGTH) return jsonResponse({ error: `Prompt demasiado largo (máx. ${MAX_PROMPT_LENGTH}).` }, 400);
 
   const modelId = typeof params.model === "string" ? params.model : "wan22";
   const steps = clampInt(params.steps, DEFAULT_STEPS, MIN_STEPS, MAX_STEPS);
@@ -286,9 +280,6 @@ interface VideoModel {
   readonly spaces: readonly string[];
 }
 
-// Spaces are ordered by preference. Alternatives are only listed when they
-// run the same model family and expose an image-to-video Gradio workflow.
-// Each Space's live API is discovered before use; incompatible APIs are skipped.
 const VIDEO_MODELS: Record<string, VideoModel> = {
   ltx23: {
     label: "LTX-2.3",
@@ -566,14 +557,6 @@ async function cancelGradioJob(
   }
 }
 
-function knownSpaceApiFallback(spaceId: string): Record<string, unknown> {
-  const endpoint: Record<string, unknown> = {};
-  const parameter = (name: string, type: string, defaultValue?: unknown, choices?: unknown[]) => ({
-    parameter_name: name, label: name, parameter_type: { type, ...(choices ? { choices } : {}) }, default: defaultValue,
-  });
-  return Object.keys(endpoint).length ? { named_endpoints: endpoint } : {};
-}
-
 async function fetchSpaceApiInfo(spaceBase: string, env: Env, signal: AbortSignal): Promise<Record<string, unknown>> {
   for (const route of ["/gradio_api/info", "/info"]) {
     const response = await fetchWithRetry(`${spaceBase}${route}`, { headers: hfHeaders(env), signal });
@@ -634,15 +617,6 @@ async function fetchSpaceApiInfo(spaceBase: string, env: Env, signal: AbortSigna
     }
   }
   throw new HuggingFaceError("No se pudo leer la API Gradio del Space. Se intentaron los endpoints info y config; puede estar apagado, privado o no exponer una API compatible.");
-}
-
-function findNamedEndpoint(info: Record<string, unknown>, wantedName: string): GradioEndpoint | null {
-  const named = info.named_endpoints;
-  if (!isRecord(named)) return null;
-  const value = named[wantedName];
-  if (!isRecord(value) || !Array.isArray(value.parameters)) return null;
-  const parameters = value.parameters.filter(isRecord) as GradioParameter[];
-  return { apiName: wantedName, parameters, imageIndex: parameters.findIndex(isImageParameter) };
 }
 
 function chooseVideoEndpoint(info: Record<string, unknown>): GradioEndpoint | null {
@@ -811,7 +785,6 @@ async function streamJobResult(
   env: Env,
   signal: AbortSignal,
 ): Promise<Response> {
-  // Safe to retry: reading the result stream of an already-submitted job is idempotent.
   let upstream: Response;
   try {
     upstream = await fetchWithRetry(`${spaceBase}/gradio_api/call/${encodeURIComponent(functionName)}/${encodeURIComponent(eventId)}`, {
@@ -875,7 +848,6 @@ async function uploadImageToSpace(file: File, spaceBase: string, env: Env, signa
   const form = new FormData();
   form.append("files", file, safeFileName(file.name));
 
-  // Safe to retry: re-uploading the same file does not start a generation job.
   const response = await fetchWithRetry(`${spaceBase}/gradio_api/upload`, {
     method: "POST",
     headers: hfHeaders(env),
@@ -947,7 +919,6 @@ async function submitJob(
     true,
   ];
 
-  // Deliberately not retried: a second POST would enqueue another GPU job.
   const response = await fetch(`${spaceBase}/gradio_api/call/${encodeURIComponent(functionName)}`, {
     method: "POST",
     headers: hfHeaders(env, { "Content-Type": "application/json" }),
@@ -1188,74 +1159,35 @@ function encodeSseError(message: string): string {
 
 function buildHuggingFaceError(action: string, detail = "", status?: number): string {
   const cleanDetail = truncateDetail(detail);
-  const suffix = cleanDetail ? ` Detalle técnico: ${cleanDetail}` : "";
+  const suffix = cleanDetail ? ` Detalle: ${cleanDetail}` : "";
   const isNotFound = status === 404 || /(?:^|\D)404(?:\D|$)|\bnot found\b/i.test(cleanDetail);
 
-  if (isNotFound && /recibir el vídeo/i.test(action)) {
-    return (
-      "Hugging Face ha encontrado la generación, pero el archivo de vídeo ya no está disponible. " +
-      "El enlace temporal puede haber caducado o el Space puede haber eliminado el archivo. " +
-      "Vuelve a generar el vídeo. Si ocurre repetidamente, revisa la salida del Space." +
-      suffix
-    );
-  }
-  // ZeroGPU a veces reporta el límite de cuota como un 404 genérico en el stream SSE.
   if (isNotFound && /generar el vídeo|iniciar la generación/i.test(action)) {
-    return (
-      "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." +
-      suffix
-    );
+    return "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." + suffix;
+  }
+  if (isNotFound && /recibir el vídeo/i.test(action)) {
+    return "El vídeo ya no está disponible. Vuelve a generarlo." + suffix;
   }
   if (isNotFound) {
-    return (
-      `No se ha encontrado el endpoint o recurso necesario en Hugging Face al ${action}. ` +
-      "Es posible que la dirección del Space sea incorrecta, que el Space haya cambiado su API " +
-      "o que el endpoint de generación ya no exista. Comprueba el Space y su API antes de volver a intentarlo. " +
-      "PrivDark no ha enviado una segunda generación automáticamente." +
-      suffix
-    );
+    return `No se encontró el recurso al ${action}.` + suffix;
   }
   if (status === 429 || isQuotaError(cleanDetail)) {
-    return (
-      "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." +
-      suffix
-    );
+    return "Se ha excedido el límite de generación de vídeos. Inténtalo más tarde." + suffix;
   }
   if (status === 401 || status === 403) {
-    return (
-      `Hugging Face ha rechazado el acceso al ${action}. El Space puede ser privado, requerir autorización o tener un HF_TOKEN incorrecto o caducado. ` +
-      "Comprueba los permisos del Space y el token configurado." +
-      suffix
-    );
+    return `Acceso rechazado al ${action}. Revisa HF_TOKEN o permisos del Space.` + suffix;
   }
   if (status === 503) {
-    return (
-      `El Space de Hugging Face no está disponible ahora mismo al ${action}. Puede estar iniciándose, ocupado o temporalmente fuera de servicio. ` +
-      "Espera un poco y vuelve a intentarlo; PrivDark no ha duplicado la generación." +
-      suffix
-    );
+    return `Space no disponible al ${action}. Inténtalo más tarde.` + suffix;
   }
   if (status === 504 || /(?:gateway )?timeout|timed out|deadline exceeded/i.test(cleanDetail)) {
-    return (
-      `Hugging Face ha tardado demasiado en responder al ${action}. La conexión ha agotado el tiempo de espera; esto no confirma que la generación haya fallado en el Space. ` +
-      "Comprueba el estado del Space antes de volver a enviar el trabajo." +
-      suffix
-    );
+    return `Tiempo de espera agotado al ${action}.` + suffix;
   }
   if (status === 500 || status === 502) {
-    return (
-      `Hugging Face ha devuelto un error interno al ${action}. Puede tratarse de un fallo temporal del Space o de un error durante la ejecución del modelo. ` +
-      "Espera y vuelve a intentarlo; si persiste, revisa los registros del Space." +
-      suffix
-    );
+    return `Error interno de Hugging Face al ${action}.` + suffix;
   }
-  if (cleanDetail) return `Hugging Face no ha podido ${action}.${suffix}`;
-
-  return (
-    `Hugging Face ha devuelto un error sin detalles al ${action} (Gradio puede haber enviado data:null). ` +
-    "El Space puede haber fallado durante la ejecución, no tener GPU disponible o haber alcanzado su cuota. " +
-    "No se ha enviado otro trabajo automáticamente. Comprueba el estado y la cuota del Space antes de reintentar."
-  );
+  if (cleanDetail) return `No se pudo ${action}.${suffix}`;
+  return `Error al ${action} sin detalles. Inténtalo más tarde.`;
 }
 
 function isQuotaError(value: string): boolean {
