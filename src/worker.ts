@@ -950,7 +950,7 @@ async function submitJob(
     6,
     "UniPCMultistep",
     3.0,
-    frameMultiplier,
+    String(frameMultiplier),
     WAN22_SAFE_MODE,
     true,
   ];
