@@ -343,8 +343,7 @@ function setStatus(message: string, tone: Tone = "info"): void {
 }
 
 function updateGenerateButton(): void {
-  const inCooldown = quotaCooldownUntil > Date.now();
-  generateButton.disabled = !(selectedFile && promptInput.value.trim() && !isGenerating && !inCooldown);
+  generateButton.disabled = !(selectedFile && promptInput.value.trim() && !isGenerating);
 }
 
 function setResultState(state: ResultState): void {
@@ -928,7 +927,7 @@ cancelGenerationButton.addEventListener("click", () => {
 generateButton.addEventListener("click", async () => {
   const prompt = promptInput.value.trim();
 
-  if (!selectedFile || !prompt || isGenerating || quotaCooldownUntil > Date.now()) return;
+  if (!selectedFile || !prompt || isGenerating) return;
 
   isGenerating = true;
   cancellationRequested = false;
